@@ -5,6 +5,8 @@ import app from '../src/server/index';
 import { brandColors } from '../src/shared/brand-colors';
 import { colorSchemes, defaultBranding, type Branding } from '../src/shared/branding';
 import { maximumImageBytes } from '../src/shared/image-limits';
+import { localeToPath } from '../src/shared/locales';
+import { pagePaths } from '../src/shared/page-paths';
 import { maintainDatabase } from '../src/server/maintenance';
 import { sendAccountMail, sendEmailCode, sendInstallationMail } from '../src/server/mail';
 import { harness, origin, password, session } from './helpers';
@@ -206,18 +208,28 @@ it('keeps localized pages branded when the asset service has no SPA fallback', a
         assetPaths.push(path);
         return path === '/' ? new Response('<!doctype html><html><head><title>Loginflare</title><meta name="description"><link rel="icon"></head></html>', { headers: { 'Content-Type': 'text/html' } }) : new Response('Not found', { status: 404 });
     } } };
-    for (const path of ['/en-us/login?client=fixture', '/zh-cn/account/security', '/zh-cn/admin/users']) {
+    const localized = Object.values(localeToPath).flatMap((locale) => [
+        `/${locale}`,
+        ...Object.values(pagePaths).map((path) => `/${locale}/${path}`),
+    ]);
+    for (const path of ['/', '/en-us/login?client=fixture', ...localized]) {
         const response = await app.fetch(new Request(origin + path), bindings, createExecutionContext());
-        expect(response.status).toBe(200);
+        expect(response.status, path).toBe(200);
         expect(response.headers.get('Cache-Control')).toBe('no-store');
         expect(response.headers.get('Content-Security-Policy')).toContain("frame-ancestors 'none'");
         expect(await response.text()).toContain('data-branding=');
     }
-    expect(assetPaths).toEqual(['/', '/', '/']);
-    for (const path of ['/index.html', '/unknown', '/api/unknown']) {
-        expect((await app.fetch(new Request(origin + path), bindings, createExecutionContext())).status).toBe(404);
+    for (const path of localized) {
+        const response = await app.fetch(new Request(`${origin}${path}/`, { method: 'HEAD' }), bindings, createExecutionContext());
+        expect(response.status, path).toBe(200);
+        expect(response.headers.get('Cache-Control')).toBe('no-store');
+        expect(await response.text()).toBe('');
     }
-    expect(assetPaths).toEqual(['/', '/', '/']);
+    for (const path of ['/index.html', '/unknown', '/api/unknown', '/fr-fr/login', '/EN-US/login', '/en-us/Login', '/zh-cn/unknown', '/zh-cn/login//']) {
+        expect((await app.fetch(new Request(origin + path), bindings, createExecutionContext())).status, path).toBe(404);
+    }
+    expect((await app.fetch(new Request(`${origin}/en-us/login`, { method: 'POST' }), bindings, createExecutionContext())).status).toBe(405);
+    expect(assetPaths).toEqual(Array(localized.length * 2 + 2).fill('/'));
 });
 
 it('escapes branding in HTML bootstrap metadata and transactional mail', async () => {

@@ -4,7 +4,8 @@ import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { createAuth } from './auth';
 import { ConfigurationError, validateConfig, type Env } from './config';
-import { isLocale } from '../shared/locales';
+import { isLocale, localeToPath } from '../shared/locales';
+import { pagePaths } from '../shared/page-paths';
 import { applications, developerApplications } from './applications';
 import { accountApplications } from './account-applications';
 import { consent, oauth, protocolRoutes } from './oauth';
@@ -339,10 +340,14 @@ app.all('/api/auth/*', async (c) => {
 });
 
 app.all('/api/*', (c) => c.json({ code: 'NOT_FOUND' }, 404));
+const localizedPages = new Set(Object.values(localeToPath).flatMap((locale) => [
+    `/${locale}`,
+    ...Object.values(pagePaths).map((page) => `/${locale}/${page}`),
+]));
+
 app.all('*', async (c) => {
     if (!['GET', 'HEAD'].includes(c.req.method)) return c.text('Method not allowed', 405);
-    const page = /^\/(en-us|zh-cn)\/?$/.test(c.req.path)
-        || /^\/(en-us|zh-cn)\/(login|select-account|two-factor|social\/complete|signup|verify-email|verified|forgot-password|reset-password|consent|account-deleted|account|account\/emails|account\/security|account\/sessions|account\/applications|developer|developer\/applications|developer\/applications\/new|developer\/applications\/detail|admin|admin\/users|admin\/users\/detail|admin\/applications|admin\/applications\/detail|admin\/branding|admin\/social-connections|admin\/access\/resources|admin\/access\/resources\/detail|admin\/access\/roles|admin\/audit-logs|admin\/webhooks|admin\/webhooks\/deliveries|admin\/machines\/applications|admin\/machines\/applications\/detail|admin\/machines\/roles)\/?$/.test(c.req.path);
+    const page = localizedPages.has(c.req.path.replace(/\/$/, ''));
     const asset = c.req.path.startsWith('/assets/') || c.req.path === '/favicon.svg'
         || (c.env.APP_ENV === 'development' && ['/node_modules/', '/@', '/src/'].some((prefix) => c.req.path.startsWith(prefix)));
     if (c.req.path !== '/' && !page && !asset) return c.text('Not found', 404);
