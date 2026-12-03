@@ -5,6 +5,8 @@ import app from '../src/server/index';
 import { brandColors } from '../src/shared/brand-colors';
 import { colorSchemes, defaultBranding, type Branding } from '../src/shared/branding';
 import { maximumImageBytes } from '../src/shared/image-limits';
+import { localeToPath } from '../src/shared/locales';
+import { pagePaths } from '../src/shared/page-paths';
 import { maintainDatabase } from '../src/server/maintenance';
 import { sendAccountMail, sendEmailCode, sendInstallationMail } from '../src/server/mail';
 import { harness, origin, password, session } from './helpers';
@@ -127,6 +129,35 @@ it('persists every supported scheme and publishes matching palettes to HTML and 
     expect(client.messages.at(-1)?.html).toContain(`background:${value.colors.light.primary}`);
 });
 
+it('serves current branding in HTML and the API when reusing computed palettes', async () => {
+    const { client, cookie } = await admin();
+    const uploaded = await upload(cookie);
+    expect(uploaded.status).toBe(200);
+    const { logoId, logoUrl } = await uploaded.json<Pick<Branding, 'logoId' | 'logoUrl'>>();
+    const bindings = { ...client.bindings, ASSETS: { ...client.bindings.ASSETS, fetch: async () => new Response(
+        '<!doctype html><html><head><title></title><link rel="icon"></head></html>', { headers: { 'Content-Type': 'text/html' } },
+    ) } };
+
+    let value = await current(client);
+    for (const change of [{ primaryColor: '#6750a4' }, { colorScheme: 'monochrome' }, { name: 'Updated Accounts' }, { logoId }]) {
+        expect((await update(client, cookie, value, change)).status).toBe(200);
+        const response = await app.fetch(new Request(`${origin}/en-us/login`), bindings, createExecutionContext());
+        expect(response.status).toBe(200);
+        let embedded: Branding | undefined;
+        const html = await new HTMLRewriter().on('html', { element(element) {
+            embedded = JSON.parse(element.getAttribute('data-branding')!.replaceAll('&quot;', '"'));
+        } }).transform(response).text();
+
+        value = await current(client);
+        expect(value).toMatchObject(change);
+        expect(value.colors).toEqual(brandColors(value.primaryColor, value.colorScheme));
+        expect(embedded).toEqual(value);
+        expect(html).toContain(`<title>${value.name}</title>`);
+        expect(html).toContain(`href="${value.logoUrl}"`);
+    }
+    expect(value.logoUrl).toBe(logoUrl);
+});
+
 it('preserves SVG vectors and serves isolated immutable image responses without database reads', async () => {
     const { client, cookie } = await admin();
     const uploaded = await upload(cookie); expect(uploaded.status, await uploaded.clone().text()).toBe(200);
@@ -206,18 +237,28 @@ it('keeps localized pages branded when the asset service has no SPA fallback', a
         assetPaths.push(path);
         return path === '/' ? new Response('<!doctype html><html><head><title>Loginflare</title><meta name="description"><link rel="icon"></head></html>', { headers: { 'Content-Type': 'text/html' } }) : new Response('Not found', { status: 404 });
     } } };
-    for (const path of ['/en-us/login?client=fixture', '/zh-cn/account/security', '/zh-cn/admin/users']) {
+    const localized = Object.values(localeToPath).flatMap((locale) => [
+        `/${locale}`,
+        ...Object.values(pagePaths).map((path) => `/${locale}/${path}`),
+    ]);
+    for (const path of ['/', '/en-us/login?client=fixture', ...localized]) {
         const response = await app.fetch(new Request(origin + path), bindings, createExecutionContext());
-        expect(response.status).toBe(200);
+        expect(response.status, path).toBe(200);
         expect(response.headers.get('Cache-Control')).toBe('no-store');
         expect(response.headers.get('Content-Security-Policy')).toContain("frame-ancestors 'none'");
         expect(await response.text()).toContain('data-branding=');
     }
-    expect(assetPaths).toEqual(['/', '/', '/']);
-    for (const path of ['/index.html', '/unknown', '/api/unknown']) {
-        expect((await app.fetch(new Request(origin + path), bindings, createExecutionContext())).status).toBe(404);
+    for (const path of localized) {
+        const response = await app.fetch(new Request(`${origin}${path}/`, { method: 'HEAD' }), bindings, createExecutionContext());
+        expect(response.status, path).toBe(200);
+        expect(response.headers.get('Cache-Control')).toBe('no-store');
+        expect(await response.text()).toBe('');
     }
-    expect(assetPaths).toEqual(['/', '/', '/']);
+    for (const path of ['/index.html', '/unknown', '/api/unknown', '/fr-fr/login', '/EN-US/login', '/en-us/Login', '/zh-cn/unknown', '/zh-cn/login//']) {
+        expect((await app.fetch(new Request(origin + path), bindings, createExecutionContext())).status, path).toBe(404);
+    }
+    expect((await app.fetch(new Request(`${origin}/en-us/login`, { method: 'POST' }), bindings, createExecutionContext())).status).toBe(405);
+    expect(assetPaths).toEqual(Array(localized.length * 2 + 2).fill('/'));
 });
 
 it('escapes branding in HTML bootstrap metadata and transactional mail', async () => {

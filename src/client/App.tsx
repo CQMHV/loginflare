@@ -5,6 +5,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { Link, Navigate, Outlet, Route, Routes, useLocation, useMatch, useNavigate, useSearchParams } from 'react-router-dom';
 import { defaultLocale, isLocale, localizedPath, localeToPath, pathToLocale, type Locale } from '../shared/locales';
+import { pagePaths } from '../shared/page-paths';
 import { ApiError, captchaRequest, errorCode, fetchJson, request, type Identity, type Session, type User } from './api';
 import i18n from './i18n';
 import { EmptyList, SearchReset } from './list-feedback';
@@ -940,53 +941,53 @@ function LocaleRoutes() {
     if (!pathToLocale[segment] || pathname !== pathname.toLowerCase()) return <StatePage />;
     return <Routes>
         <Route path="/:language">
-            <Route index element={identity === undefined ? <Busy /> : <Navigate to={{ pathname: localizedPath(locale, identity ? 'account' : 'login'), search, hash }} replace />} />
-            <Route path="login" element={<AuthPage mode="login" />} />
-            <Route path="select-account" element={<SelectAccountPage />} />
-            <Route path="two-factor" element={<TwoFactorPage />} />
-            <Route path="social/complete" element={<SocialCompletionPage />} />
-            <Route path="signup" element={<AuthPage mode="signup" />} />
-            <Route path="verify-email" element={<AuthPage mode="verify-email" />} />
-            <Route path="verified" element={<AuthPage mode="verified" />} />
-            <Route path="forgot-password" element={<AuthPage mode="forgot-password" />} />
-            <Route path="reset-password" element={<AuthPage mode="reset-password" />} />
-            <Route path="consent" element={<ConsentPage />} />
-            <Route path="account-deleted" element={<AccountDeletionReceipt locale={locale} />} />
+            <Route index element={identity === undefined ? <Busy /> : <Navigate to={{ pathname: localizedPath(locale, identity ? pagePaths.account : pagePaths.login), search, hash }} replace />} />
+            <Route path={pagePaths.login} element={<AuthPage mode="login" />} />
+            <Route path={pagePaths.selectAccount} element={<SelectAccountPage />} />
+            <Route path={pagePaths.twoFactor} element={<TwoFactorPage />} />
+            <Route path={pagePaths.socialCompletion} element={<SocialCompletionPage />} />
+            <Route path={pagePaths.signup} element={<AuthPage mode="signup" />} />
+            <Route path={pagePaths.verifyEmail} element={<AuthPage mode="verify-email" />} />
+            <Route path={pagePaths.verified} element={<AuthPage mode="verified" />} />
+            <Route path={pagePaths.forgotPassword} element={<AuthPage mode="forgot-password" />} />
+            <Route path={pagePaths.resetPassword} element={<AuthPage mode="reset-password" />} />
+            <Route path={pagePaths.consent} element={<ConsentPage />} />
+            <Route path={pagePaths.accountDeleted} element={<AccountDeletionReceipt locale={locale} />} />
             <Route element={<Protected />}>
                 <Route element={<AccountLayout />}>
-                    <Route path="account" element={<ProfilePage />} />
-                    <Route path="account/emails" element={<EmailsPage />} />
-                    <Route path="account/security" element={<SecurityPage />} />
-                    <Route path="account/sessions" element={<SessionsPage />} />
-                    <Route path="account/applications" element={<AuthorizedApplicationsPage locale={locale} />} />
+                    <Route path={pagePaths.account} element={<ProfilePage />} />
+                    <Route path={pagePaths.accountEmails} element={<EmailsPage />} />
+                    <Route path={pagePaths.accountSecurity} element={<SecurityPage />} />
+                    <Route path={pagePaths.accountSessions} element={<SessionsPage />} />
+                    <Route path={pagePaths.accountApplications} element={<AuthorizedApplicationsPage locale={locale} />} />
                 </Route>
                 <Route element={<Protected developerOnly />}>
                     <Route element={<DeveloperLayout />}>
-                        <Route path="developer" element={<Navigate to={localizedPath(locale, 'developer/applications')} replace />} />
-                        <Route path="developer/applications" element={<ApplicationsPage locale={locale} area="developer" />} />
-                        <Route path="developer/applications/new" element={<ApplicationEditor key="developer:new" locale={locale} area="developer" create />} />
-                        <Route path="developer/applications/detail" element={<ApplicationEditor key={`developer:${new URLSearchParams(search).get('clientId') ?? ''}`} locale={locale} area="developer" />} />
+                        <Route path={pagePaths.developer} element={<Navigate to={localizedPath(locale, pagePaths.developerApplications)} replace />} />
+                        <Route path={pagePaths.developerApplications} element={<ApplicationsPage locale={locale} area="developer" />} />
+                        <Route path={pagePaths.newDeveloperApplication} element={<ApplicationEditor key="developer:new" locale={locale} area="developer" create />} />
+                        <Route path={pagePaths.developerApplicationDetail} element={<ApplicationEditor key={`developer:${new URLSearchParams(search).get('clientId') ?? ''}`} locale={locale} area="developer" />} />
                     </Route>
                 </Route>
                 <Route element={<Protected adminOnly />}>
                     <Route element={<AdminLayout />}>
-                        <Route path="admin" element={<Navigate to={localizedPath(locale, 'admin/users')} replace />} />
-                        <Route path="admin/users" element={<UsersPage />} />
-                        <Route path="admin/branding" element={<BrandingSettings />} />
-                        <Route path="admin/updates" element={<VersionUpdates />} />
-                        <Route path="admin/social-connections" element={<SocialConnectionsPage />} />
-                        <Route path="admin/access/resources" element={<ApiResourcesPage locale={locale} />} />
-                        <Route path="admin/access/resources/detail" element={<ApiResourceDetailPage key={new URLSearchParams(search).get('id') ?? ''} locale={locale} />} />
-                        <Route path="admin/access/roles" element={<BusinessRolesPage locale={locale} />} />
-                        <Route path="admin/machines/applications" element={<MachineApplicationsPage locale={locale} />} />
-                        <Route path="admin/machines/applications/detail" element={<MachineApplicationDetailPage key={new URLSearchParams(search).get('clientId') ?? ''} locale={locale} />} />
-                        <Route path="admin/machines/roles" element={<MachineRolesPage locale={locale} />} />
-                        <Route path="admin/audit-logs" element={<AuditLogsPage locale={locale} />} />
-                        <Route path="admin/webhooks" element={<WebhooksPage locale={locale} />} />
-                        <Route path="admin/webhooks/deliveries" element={<WebhookDeliveriesPage locale={locale} />} />
-                        <Route path="admin/users/detail" element={<UserDetailPage key={new URLSearchParams(search).get('id') ?? ''} />} />
-                        <Route path="admin/applications" element={<ApplicationsPage locale={locale} />} />
-                        <Route path="admin/applications/detail" element={<ApplicationEditor key={`admin:${new URLSearchParams(search).get('clientId') ?? ''}`} locale={locale} />} />
+                        <Route path={pagePaths.admin} element={<Navigate to={localizedPath(locale, pagePaths.adminUsers)} replace />} />
+                        <Route path={pagePaths.adminUsers} element={<UsersPage />} />
+                        <Route path={pagePaths.adminBranding} element={<BrandingSettings />} />
+                        <Route path={pagePaths.adminUpdates} element={<VersionUpdates />} />
+                        <Route path={pagePaths.adminSocialConnections} element={<SocialConnectionsPage />} />
+                        <Route path={pagePaths.adminApiResources} element={<ApiResourcesPage locale={locale} />} />
+                        <Route path={pagePaths.adminApiResourceDetail} element={<ApiResourceDetailPage key={new URLSearchParams(search).get('id') ?? ''} locale={locale} />} />
+                        <Route path={pagePaths.adminBusinessRoles} element={<BusinessRolesPage locale={locale} />} />
+                        <Route path={pagePaths.adminMachineApplications} element={<MachineApplicationsPage locale={locale} />} />
+                        <Route path={pagePaths.adminMachineApplicationDetail} element={<MachineApplicationDetailPage key={new URLSearchParams(search).get('clientId') ?? ''} locale={locale} />} />
+                        <Route path={pagePaths.adminMachineRoles} element={<MachineRolesPage locale={locale} />} />
+                        <Route path={pagePaths.adminAuditLogs} element={<AuditLogsPage locale={locale} />} />
+                        <Route path={pagePaths.adminWebhooks} element={<WebhooksPage locale={locale} />} />
+                        <Route path={pagePaths.adminWebhookDeliveries} element={<WebhookDeliveriesPage locale={locale} />} />
+                        <Route path={pagePaths.adminUserDetail} element={<UserDetailPage key={new URLSearchParams(search).get('id') ?? ''} />} />
+                        <Route path={pagePaths.adminApplications} element={<ApplicationsPage locale={locale} />} />
+                        <Route path={pagePaths.adminApplicationDetail} element={<ApplicationEditor key={`admin:${new URLSearchParams(search).get('clientId') ?? ''}`} locale={locale} />} />
                     </Route>
                 </Route>
             </Route>
@@ -1020,6 +1021,6 @@ export default function App() {
     const pageScope = privatePage ? identity ? `${identity.user.id}:${identity.session.id}:${identity.user.role ?? 'user'}` : '' : 'authentication';
     return <AppContext.Provider value={context}><BrandingUpdates /><DataScope identity={identity}><PageStateProvider key={pageScope}>
         {loadError && <div className="global-error"><ErrorNotice code={loadError} /><Button type="button" className="text-button" onClick={() => { void identityQuery.refetch(); }}>{i18n.t('tryAgain')}</Button></div>}
-        {location.pathname === '/' ? (identity === undefined && !loadError ? <Busy /> : <Navigate to={{ pathname: localizedPath(locale, identity ? 'account' : 'login'), search: location.search, hash: location.hash }} replace />) : <PageBoundary resetKey={location.pathname + location.search}><Suspense fallback={<Busy />}><LocaleRoutes /></Suspense></PageBoundary>}
+        {location.pathname === '/' ? (identity === undefined && !loadError ? <Busy /> : <Navigate to={{ pathname: localizedPath(locale, identity ? pagePaths.account : pagePaths.login), search: location.search, hash: location.hash }} replace />) : <PageBoundary resetKey={location.pathname + location.search}><Suspense fallback={<Busy />}><LocaleRoutes /></Suspense></PageBoundary>}
     </PageStateProvider></DataScope></AppContext.Provider>;
 }

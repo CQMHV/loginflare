@@ -37,10 +37,12 @@ jobs:
               run: pnpm setup:local
             - name: Check the platform
               run: pnpm check
+            - name: Smoke test local database migrations
+              run: pnpm db:migrate
             - name: Check release metadata and upgrade compatibility
               run: |
                   pnpm release:check
-                  pnpm test:upgrade
+                  node scripts/upgrade-compatibility.mjs
             - name: Check isolated scale scenarios
               run: pnpm test:scale --sizes=10,10000 --duration=3
 
@@ -64,10 +66,8 @@ jobs:
               run: pnpm install --frozen-lockfile
             - name: Install Chromium
               run: pnpm exec playwright install --with-deps chromium
-            - name: Prepare local test configuration and database
-              run: |
-                  pnpm setup:local
-                  pnpm db:migrate
+            - name: Prepare local test configuration
+              run: pnpm setup:local
             - name: Test the browser flows
               run: pnpm test:e2e
             - name: Upload browser report
