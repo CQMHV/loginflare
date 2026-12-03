@@ -129,6 +129,35 @@ it('persists every supported scheme and publishes matching palettes to HTML and 
     expect(client.messages.at(-1)?.html).toContain(`background:${value.colors.light.primary}`);
 });
 
+it('serves current branding in HTML and the API when reusing computed palettes', async () => {
+    const { client, cookie } = await admin();
+    const uploaded = await upload(cookie);
+    expect(uploaded.status).toBe(200);
+    const { logoId, logoUrl } = await uploaded.json<Pick<Branding, 'logoId' | 'logoUrl'>>();
+    const bindings = { ...client.bindings, ASSETS: { ...client.bindings.ASSETS, fetch: async () => new Response(
+        '<!doctype html><html><head><title></title><link rel="icon"></head></html>', { headers: { 'Content-Type': 'text/html' } },
+    ) } };
+
+    let value = await current(client);
+    for (const change of [{ primaryColor: '#6750a4' }, { colorScheme: 'monochrome' }, { name: 'Updated Accounts' }, { logoId }]) {
+        expect((await update(client, cookie, value, change)).status).toBe(200);
+        const response = await app.fetch(new Request(`${origin}/en-us/login`), bindings, createExecutionContext());
+        expect(response.status).toBe(200);
+        let embedded: Branding | undefined;
+        const html = await new HTMLRewriter().on('html', { element(element) {
+            embedded = JSON.parse(element.getAttribute('data-branding')!.replaceAll('&quot;', '"'));
+        } }).transform(response).text();
+
+        value = await current(client);
+        expect(value).toMatchObject(change);
+        expect(value.colors).toEqual(brandColors(value.primaryColor, value.colorScheme));
+        expect(embedded).toEqual(value);
+        expect(html).toContain(`<title>${value.name}</title>`);
+        expect(html).toContain(`href="${value.logoUrl}"`);
+    }
+    expect(value.logoUrl).toBe(logoUrl);
+});
+
 it('preserves SVG vectors and serves isolated immutable image responses without database reads', async () => {
     const { client, cookie } = await admin();
     const uploaded = await upload(cookie); expect(uploaded.status, await uploaded.clone().text()).toBe(200);
