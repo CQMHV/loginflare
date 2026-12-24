@@ -1,4 +1,4 @@
-import { createElement, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type PropsWithChildren, type ReactNode } from 'react';
+import { createElement, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type PropsWithChildren, type ReactNode } from 'react';
 import { NavLink, useNavigate, type NavLinkProps } from 'react-router-dom';
 import '@material/web/button/filled-button.js';
 import '@material/web/button/outlined-button.js';
@@ -18,6 +18,7 @@ import '@material/web/divider/divider.js';
 import '@material/web/ripple/ripple.js';
 import '@material/web/focus/md-focus-ring.js';
 import type { MdMenu } from '@material/web/menu/menu.js';
+import type { MdOutlinedSelect } from '@material/web/select/outlined-select.js';
 import type { CloseMenuEvent } from '@material/web/menu/internal/controllers/shared.js';
 import { Dialog } from './Dialog';
 
@@ -105,8 +106,17 @@ export function Checkbox({ label, checked, onCheckedChange, disabled = false }: 
 }
 
 export function Select({ label, value, options, onChange, disabled = false, name, error, errorText }: { label: string; value: string; options: { value: string; label: string }[]; onChange: (value: string) => void; disabled?: boolean; name?: string; error?: boolean; errorText?: string }) {
+    const select = useRef<MdOutlinedSelect>(null);
+    const selectedLabel = options.find((option) => option.value === value)?.label;
+    useLayoutEffect(() => {
+        // A translated headline can change while the selected value stays the same.
+        const field = select.current;
+        if (field && field.value === value && selectedLabel !== undefined && field.displayText !== selectedLabel) {
+            field.select(value);
+        }
+    }, [value, selectedLabel]);
     return createElement('md-outlined-select', {
-        value, label, disabled, name, error, errorText, 'aria-label': label,
+        ref: select, value, label, disabled, name, error, errorText, 'aria-label': label,
         onChange: (event: Event) => onChange((event.currentTarget as HTMLElement & { value: string }).value),
     }, ...options.map((option) => createElement('md-select-option', { key: option.value, value: option.value }, <div slot="headline">{option.label}</div>)));
 }

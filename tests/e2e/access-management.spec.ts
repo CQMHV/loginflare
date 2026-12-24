@@ -144,6 +144,10 @@ test('updates the selected search field text when the administration language is
     await page.goto(`/zh-cn/admin/access/roles${query}`);
     const select = page.locator('.search-field md-outlined-select');
     await expect(select.getByRole('combobox', { name: '检索字段', exact: true })).toContainText('角色名称');
+    await select.evaluate((element) => {
+        element.setAttribute('data-changed', 'false');
+        element.addEventListener('change', () => element.setAttribute('data-changed', 'true'));
+    });
     await page.getByRole('button', { name: '语言', exact: true }).click();
     await page.getByRole('menuitem', { name: 'English', exact: true }).click();
     await expect(page).toHaveURL(`/en-us/admin/access/roles${query}`);
@@ -151,9 +155,14 @@ test('updates the selected search field text when the administration language is
     await expect(select.locator('div[slot="headline"]')).toHaveText('Role name');
     await expect(select).toHaveJSProperty('value', 'name');
     await expect(page.getByLabel('Find a role', { exact: true })).toHaveValue('Support');
-    // Mark only the display assertion; locale, option text and search state must pass.
-    test.fail(true, 'Same Material Web selected-headline limitation as the native reproduction above.');
     await expect(select.getByRole('combobox', { name: 'Search by', exact: true })).toContainText('Role name');
+    await page.getByRole('button', { name: 'Language', exact: true }).click();
+    await page.getByRole('menuitem', { name: '简体中文', exact: true }).click();
+    await expect(page).toHaveURL(`/zh-cn/admin/access/roles${query}`);
+    await expect(select.getByRole('combobox', { name: '检索字段', exact: true })).toContainText('角色名称');
+    await expect(select).toHaveJSProperty('value', 'name');
+    await expect(page.getByLabel('查找角色', { exact: true })).toHaveValue('Support');
+    await expect(select).toHaveAttribute('data-changed', 'false');
 });
 
 for (const [language, width] of [['en-us', 1280], ['zh-cn', 375]] as const) {
