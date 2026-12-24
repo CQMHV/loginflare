@@ -12,6 +12,7 @@ import { authenticator } from '../tests/passkey-authenticator.ts';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const arguments_ = process.argv.slice(2).filter((argument) => argument !== '--');
 const options = { sizes: [10, 100_000, 1_000_000], duration: 30 };
+const windowSeconds = 30;
 for (const argument of arguments_) {
     const match = /^--(sizes|duration)=(.+)$/.exec(argument);
     if (!match) throw new Error('Usage: pnpm test:scale [--sizes=10,100000,1000000] [--duration=30]');
@@ -62,6 +63,7 @@ const report = {
     methodology: {
         environment: 'Isolated local Miniflare/workerd + SQLite; no staging or production bindings.',
         timing: 'Closed-loop requests per lane; reported latency includes dispatch, test SQL instrumentation and JSON decoding. No external network latency.',
+        ...(options.duration > windowSeconds && { windows: 'Group requests by start time in 30-second windows, including a shorter final window when needed. In-flight requests finish in their original window.' }),
         concurrency: [1, 10, 50], durationSecondsPerMixedStage: options.duration,
         workload: 'Deterministic round-robin mixed workload. Each lane visits all nine operations. Per-operation throughput is its contribution within the mixed stage, not isolated maximum throughput.',
         logging: 'The local test bridge suppresses production console.log to avoid terminal I/O dominating local timings; production source and deployed logging are unchanged.',
@@ -69,6 +71,7 @@ const report = {
         rateLimits: 'Production HTTP requests use distinct synthetic trusted CF IPs to avoid saturating one-IP policy. The atomic limiter microbenchmark uses the actual helper with a high test-only maximum.',
         refresh: 'Native authorize/consent/PKCE exchange setup; one rotating refresh token per concurrent lane, never shared between lanes.',
         seed: 'One shared local-only Better Auth hash; native migrations, indexes and triggers remain enabled. Bulk seed is performed only with Miniflare closed.',
+        eventHistory: 'After the workload, advance the history cutoff by eight days for one collection run. No subscriptions are configured. Before and after counts are outside the timer.',
         permissions: 'The test bridge requires a random run key and exists only under work/scale. It is not built into production.',
     }, sizes: [], outbound: { captchaStubbed: 0, blocked: 0 },
 };
@@ -107,6 +110,7 @@ function miniflare(state, authenticationSecret = secret) {
 }
 const userId = (index) => `scale-u-${String(index).padStart(9, '0')}`;
 const clientId = (index) => `scale-c-${String(index).padStart(6, '0')}`;
+const deepAnchorIndex = (size) => Math.max(0, Math.floor(size * 0.75) - 21);
 function seed(path, size) {
     assertIsolated(path);
     const started = performance.now();
@@ -149,24 +153,38 @@ function seed(path, size) {
         }
         for (let index = 0; index < Math.min(250, Math.max(3, Math.ceil(size / 1000))); index++) insertSession.run(`admin-device-${index}`, `fixture-admin-token-${index}`, userId(0), current, current, live, '192.0.2.11', 'Scale administrator device');
         database.exec('COMMIT; PRAGMA wal_checkpoint(TRUNCATE)');
-        const counts = Object.fromEntries(['user', 'userEmail', 'account', 'session', 'oauthClient', 'oauthGrantPolicy', 'oauthAccessToken', 'oauthRefreshToken'].map((table) => [table, database.prepare(`SELECT count(*) AS count FROM "${table}"`).get().count]));
-        const planQueries = {
-            userFirst: 'SELECT id FROM user ORDER BY createdAt DESC,id DESC LIMIT 21',
-            userSeek: `SELECT id FROM user WHERE (createdAt,id) < ('${current}','scale-u-000750000') ORDER BY createdAt DESC,id DESC LIMIT 21`,
-            userLookup: "SELECT id FROM user WHERE email = 'scale-1@example.test'",
-            session: "SELECT id FROM session WHERE token = 'fixture-token-scale-u-000000000'",
-            origin: "SELECT 1 FROM oauthClientUri u JOIN oauthClient c ON c.clientId=u.clientId WHERE u.kind='redirect-origin' AND u.value='https://scale-1.example.test' AND c.tokenEndpointAuthMethod='none' AND COALESCE(c.disabled,0)=0 LIMIT 1",
+        const counts = Object.fromEntries(['user', 'userEmail', 'account', 'session', 'oauthClient', 'oauthGrantPolicy', 'oauthAccessToken', 'oauthRefreshToken', 'businessEvent'].map((table) => [table, database.prepare(`SELECT count(*) AS count FROM "${table}"`).get().count]));
+        // An id-only projection would incorrectly suggest that the list uses a covering index.
+        const list = 'SELECT id, name, username, image, email, emailVerified, role, banned, createdAt FROM user';
+        const edge = database.prepare('SELECT createdAt, id FROM user WHERE id = ?').get(userId(Math.min(size - 1, deepAnchorIndex(size) + 19)));
+        const plan = (sql, ...values) => database.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...values);
+        const plans = {
+            userFirst: plan(`${list} ORDER BY createdAt DESC,id DESC LIMIT ?`, 21),
+            userSeek: plan(`${list} WHERE (createdAt,id) < (?,?) ORDER BY createdAt DESC,id DESC LIMIT ?`, edge.createdAt, edge.id, 21),
+            userPrevious: plan(`${list} WHERE (createdAt,id) > (?,?) ORDER BY createdAt ASC,id ASC LIMIT ?`, edge.createdAt, edge.id, 21),
+            userLookup: plan(`${list} WHERE email = ? ORDER BY createdAt DESC,id DESC LIMIT ?`, 'scale-1@example.test', 21),
+            session: plan("SELECT id FROM session WHERE token = 'fixture-token-scale-u-000000000'"),
+            origin: plan("SELECT 1 FROM oauthClientUri u JOIN oauthClient c ON c.clientId=u.clientId WHERE u.kind='redirect-origin' AND u.value='https://scale-1.example.test' AND c.tokenEndpointAuthMethod='none' AND COALESCE(c.disabled,0)=0 LIMIT 1"),
         };
-        const plans = Object.fromEntries(Object.entries(planQueries).map(([name, sql]) => [name, database.prepare(`EXPLAIN QUERY PLAN ${sql}`).all()]));
         if (database.prepare('PRAGMA foreign_key_check').all().length) throw new Error('Seed foreign-key check failed.');
         return { counts, plans, elapsedSeconds: (performance.now() - started) / 1000, nativeDates: 'ISO UTC milliseconds', sharedPasswordHash: true };
     } finally { database.close(); }
 }
 
 function percentile(values, fraction) { return values.length ? values[Math.min(values.length - 1, Math.floor((values.length - 1) * fraction))] : null; }
-function summarize(samples, errors, elapsed, sql, statuses) {
+function latency(samples) {
     samples.sort((a, b) => a - b);
-    return { requests: samples.length, errors, elapsedSeconds: elapsed / 1000, throughputPerSecond: samples.length / (elapsed / 1000), latencyMs: { p50: percentile(samples, 0.5), p95: percentile(samples, 0.95), p99: percentile(samples, 0.99) }, sqlStatements: { total: sql, perRequest: samples.length ? sql / samples.length : null }, statuses };
+    return { p50: percentile(samples, 0.5), p95: percentile(samples, 0.95), p99: percentile(samples, 0.99) };
+}
+function summarize(samples, errors, elapsed, sql, statuses) {
+    return { requests: samples.length, errors, elapsedSeconds: elapsed / 1000, throughputPerSecond: samples.length / (elapsed / 1000), latencyMs: latency(samples), sqlStatements: { total: sql, perRequest: samples.length ? sql / samples.length : null }, statuses };
+}
+function summarizeWindow({ startSeconds, samples, errors, deepSamples, deepErrors }) {
+    return {
+        startSeconds, durationSeconds: Math.min(windowSeconds, options.duration - startSeconds),
+        requests: samples.length, errors, latencyMs: latency(samples),
+        userDeepSeek: { requests: deepSamples.length, errors: deepErrors, latencyMs: latency(deepSamples) },
+    };
 }
 async function save() {
     await writeFile(join(directory, 'report.json'), JSON.stringify(report, null, 2));
@@ -235,8 +253,10 @@ try {
                 if (!token.refresh_token) throw new Error('Native grant has no refresh token.');
                 refreshTokens.push(token.refresh_token);
             }
-            const anchor = userId(Math.max(0, Math.floor(size * 0.75) - 21));
+            const anchorIndex = deepAnchorIndex(size);
+            const anchor = userId(anchorIndex);
             const deep = await (await checked(`/__scale/deep-cursor?id=${anchor}`)).json();
+            if (!!deep.pageInfo.nextCursor !== (size > 20)) throw new Error('Unexpected deep-page cursor availability.');
             const userPath = deep.pageInfo.nextCursor ? `/api/admin/users?cursor=${encodeURIComponent(deep.pageInfo.nextCursor)}` : '/api/admin/users';
             result.deepSeek = { cursorAvailable: !!deep.pageInfo.nextCursor, note: deep.pageInfo.nextCursor ? 'Signed seek cursor prepared near the 75% fixture boundary; no OFFSET query or HTTP page walk.' : 'The dataset fits on one page; this operation repeats the first page.' };
             const operations = {
@@ -251,12 +271,13 @@ try {
                 refreshProtocol: (lane) => send('/api/auth/oauth2/token', { method: 'POST', headers: { Origin: new URL(callback).origin }, form: { grant_type: 'refresh_token', client_id: nativeClient, refresh_token: refreshTokens[lane] } }),
             };
             const operationNames = Object.keys(operations);
-            const invoke = async (operation, lane) => {
+            const invoke = async (operation, lane, expectedIds) => {
                 const response = await operations[operation](lane);
                 const sql = Number(response.headers.get('x-scale-sql-count') ?? 0);
                 const body = response.status === 204 ? (await response.arrayBuffer(), null) : await response.json();
                 let valid = response.ok;
                 if (['userFirst', 'userDeepSeek', 'userExactLookup', 'sessionList', 'applicationList'].includes(operation)) valid &&= Array.isArray(body?.items) && body.items.length <= 20;
+                if (expectedIds) valid &&= body.items.length === expectedIds.length && body.items.every((item, i) => item.id === expectedIds[i]);
                 if (operation === 'userExactLookup') valid &&= body?.items?.length === 1;
                 if (operation === 'sessionValidation') valid &&= body?.user?.id === userId(0);
                 if (operation === 'atomicRateLimit') valid &&= body?.allowed === true;
@@ -266,13 +287,19 @@ try {
                 }
                 return { status: response.status, valid, sql };
             };
+            // Validate the exact cursor boundary during warmup, outside the timed loop.
+            const userPage = (start) => Array.from({ length: Math.min(20, size - start) }, (_, i) => userId(start + i));
+            const expected = { userFirst: userPage(0), userDeepSeek: userPage(size > 20 ? anchorIndex + 20 : 0), userExactLookup: [userId(1)] };
             for (const operation of operationNames) {
-                const probe = await invoke(operation, 0);
+                const probe = await invoke(operation, 0, expected[operation]);
                 if (!probe.valid) throw new Error(`Correctness/warmup probe failed: ${operation} (${probe.status}).`);
             }
             result.correctnessProbes = { operations: operationNames, passed: true };
             result.stages = [];
             for (const concurrency of [1, 10, 50]) {
+                const windows = options.duration > windowSeconds && Array.from({ length: Math.ceil(options.duration / windowSeconds) },
+                    (_, i) => ({ startSeconds: i * windowSeconds, samples: [], errors: 0, deepSamples: [], deepErrors: 0 }));
+                const startedAt = new Date().toISOString();
                 const started = performance.now();
                 const counters = Object.fromEntries(operationNames.map((name) => [name, { samples: [], errors: 0, sql: 0, statuses: {} }]));
                 await Promise.all(Array.from({ length: concurrency }, async (_, lane) => {
@@ -281,25 +308,61 @@ try {
                         const operation = operationNames[iteration++ % operationNames.length];
                         const counter = counters[operation];
                         const before = performance.now();
+                        let valid = false;
                         try {
                             const response = await invoke(operation, lane);
                             counter.sql += response.sql;
                             counter.statuses[response.status] = (counter.statuses[response.status] ?? 0) + 1;
-                            if (!response.valid) counter.errors++;
-                        } catch { counter.errors++; counter.statuses.transportError = (counter.statuses.transportError ?? 0) + 1; }
-                        counter.samples.push(performance.now() - before);
+                            valid = response.valid;
+                        } catch { counter.statuses.transportError = (counter.statuses.transportError ?? 0) + 1; }
+                        const duration = performance.now() - before;
+                        counter.samples.push(duration);
+                        if (!valid) counter.errors++;
+                        if (windows) {
+                            const window = windows[Math.min(windows.length - 1, Math.floor((before - started) / (windowSeconds * 1000)))];
+                            window.samples.push(duration);
+                            if (!valid) window.errors++;
+                            if (operation === 'userDeepSeek') {
+                                window.deepSamples.push(duration);
+                                if (!valid) window.deepErrors++;
+                            }
+                        }
                     }
                 }));
                 const elapsed = performance.now() - started;
                 for (const [operation, counter] of Object.entries(counters)) result.operations.push({ operation, concurrency, ...summarize(counter.samples, counter.errors, elapsed, counter.sql, counter.statuses) });
                 const requests = Object.values(counters).reduce((sum, counter) => sum + counter.samples.length, 0);
                 const errors = Object.values(counters).reduce((sum, counter) => sum + counter.errors, 0);
-                result.stages.push({ concurrency, elapsedSeconds: elapsed / 1000, requests, errors, throughputPerSecond: requests / (elapsed / 1000) });
+                result.stages.push({
+                    concurrency, elapsedSeconds: elapsed / 1000, requests, errors, throughputPerSecond: requests / (elapsed / 1000),
+                    ...(windows && { startedAt, windows: windows.map(summarizeWindow) }),
+                });
                 console.log(`scale ${size}: mixed c=${concurrency} requests=${requests} errors=${errors}`);
                 await save();
                 if (errors) throw new Error(`Mixed workload failed at ${size} users / concurrency ${concurrency}: ${errors} invalid or failed request(s).`);
             }
-            result.maintenance = await (await checked('/__scale/maintenance')).json();
+            async function measureMaintenance(path) {
+                const start = performance.now();
+                const response = await checked(path);
+                const data = await response.json();
+                const elapsedMs = performance.now() - start;
+                const sqlStatements = Number(response.headers.get('x-scale-sql-count'));
+                const d1Calls = Number(response.headers.get('x-scale-d1-calls'));
+                if (!Number.isSafeInteger(d1Calls) || d1Calls < 1 || !Number.isSafeInteger(sqlStatements) || sqlStatements < d1Calls) {
+                    throw new Error(`Missing or inconsistent maintenance counters for ${path}.`);
+                }
+                return { ...data, elapsedMs, sqlStatements, d1Calls };
+            }
+            result.maintenance = await measureMaintenance('/__scale/maintenance');
+            const liveDatabase = await mf.getD1Database('DB');
+            const countEvents = () => liveDatabase.prepare('SELECT count(*) AS n FROM "businessEvent"').first('n');
+            const before = await countEvents();
+            const history = await measureMaintenance('/__scale/event-history');
+            const after = await countEvents();
+            result.eventHistory = { ...history, before, after, deleted: before - after };
+            if (!Number.isSafeInteger(before) || !Number.isSafeInteger(after) || after < 0 || before <= after || before - after > 20_000) {
+                throw new Error(`Unexpected event history counts: ${before} -> ${after}.`);
+            }
             const stillSignedIn = await (await checked('/api/auth/get-session', { cookie })).json();
             if (!stillSignedIn?.user) throw new Error('Maintenance invalidated the active benchmark session.');
             const refreshed = await (await checked('/api/auth/oauth2/token', { method: 'POST', headers: { Origin: new URL(callback).origin }, form: { grant_type: 'refresh_token', client_id: nativeClient, refresh_token: refreshTokens[0] } })).json();

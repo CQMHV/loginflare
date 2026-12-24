@@ -109,7 +109,11 @@ pnpm test:scale --sizes=10,10000 --duration=30
 
 The default registered-user dataset sizes are 10, 100,000, and 1,000,000. Workload windows default to 30 seconds and exercise concurrency levels of 1, 10, and 50. `--sizes` selects a smaller set for iteration; `--duration` controls the window length in seconds. Generated state and reports live in a fresh `work/scale/<run-id>` directory, separate from the normal development database. The harness does not reuse staging data, create Cloudflare resources, send real mail, or deploy anything. These account/API workloads do not model avatar downloads, image decoding or R2 traffic. Validate image traffic and caching separately for the intended deployment; avatar feature tests cover format validation, ownership, concurrent replacements and bounded collection.
 
+For stages longer than 30 seconds, `report.json` also records the start time and consecutive 30-second windows in `sizes[].stages[]`. Each window lists request counts, errors and p50, p95 and p99 latency for both the full mix and deep user pages. Requests count toward the window in which they started, even when they finish later. Check the length of the last window and sample counts before comparing tails. Use `--duration=300` for five minutes at each concurrency level.
+
 Regular CI runs `pnpm test:scale --sizes=10,10000 --duration=3` after the platform build. These smaller datasets exercise the same mixed operations, concurrency levels, maintenance, and restoration checks, without enforcing machine-dependent latency or throughput thresholds. Any invalid or failed workload request saves the report and fails the command. The million-user run remains an independent manual validation.
+
+Warmup checks the exact user IDs and order on the first page, the deep page and the email lookup. The query plans include both seek directions with the list fields returned by the API. After the timed workload, the JSON report records one credential maintenance invocation and one history collection run separately. Only the history collector sees a cutoff eight days ahead, so the fixture's unreferenced events are due. Event counts before and after collection are measured outside the timer. Each result includes elapsed time, SQL statements and D1 calls. A [batch counts as one D1 call](https://developers.cloudflare.com/d1/platform/limits/) even when it contains several statements.
 
 Read the generated report together with the machine/runtime details, dataset composition, workload, concurrency, duration, errors, and query plans. Local throughput and latency numbers describe that specific run. Compare index use and behavior across dataset sizes; do not turn one local requests-per-second figure into a remote capacity claim. Test results must distinguish seeded volume, active workload, and concurrency.
 
@@ -149,8 +153,10 @@ Read the full report for hardware, runtime versions, fixture composition, latenc
 
 限流通过原子 D1 操作执行，过期验证码、限流与令牌等记录由原 Worker 的有界定时任务清理，不新增 Cloudflare 资源。Cron 不删除用户邮箱；未验证辅助邮箱超过 24 小时后仍仅在再次添加同一地址时按既有规则惰性回收。迁移包含回调元数据和日期预处理及结构检查；更新前备份，恢复演练仅在隔离目录进行。
 
-`pnpm test:scale` 默认使用 10、10 万、100 万注册数据量，30 秒窗口和 1/10/50 并发档位；可用 `--sizes=10,10000 --duration=30` 缩小运行。结果位于独立 `work/scale/<run-id>`，只代表本机运行；尚未声称任何线上压测结果。测试不创建付费资源，不发送真实邮件。
+`pnpm test:scale` 默认使用 10、10 万、100 万注册数据量，30 秒窗口和 1/10/50 并发档位。可用 `--sizes=10,10000 --duration=30` 缩小运行。结果位于独立 `work/scale/<run-id>`，只代表本机运行。测试不创建付费资源，不发送真实邮件。
 
-常规 CI 在构建后执行 `pnpm test:scale --sizes=10,10000 --duration=3`，沿用混合操作、三个并发档位、维护和恢复检查，不设置依赖机器性能的延迟或吞吐阈值。负载请求无效或失败时会保存报告并让命令失败退出。百万任务仍独立手动运行。
+当每档时长超过 30 秒时，`report.json` 的 `sizes[].stages[]` 会记录开始时间，并按请求发起时间每 30 秒统计混合负载和用户深分页各自的请求数、错误数及 p50、p95、p99。末段可能不足 30 秒，比较前请核对时长和样本数。`--duration=300` 会在每个并发档位运行 5 分钟。
+
+常规 CI 在构建后执行 `pnpm test:scale --sizes=10,10000 --duration=3`，沿用混合操作、三个并发档位、维护和恢复检查，不设置依赖机器性能的延迟或吞吐阈值。报告分别记录凭据和事件清理的耗时、SQL 条数与 D1 调用次数。仅事件清理测试将截止时间向前推进 8 天，前后计数不计入耗时。负载请求无效或失败时会保存报告并让命令失败退出。百万任务仍独立手动运行。
 
 本次三个规模已全部完成，共 14,399 次混合请求，零错误；三个规模的备份恢复后认证、刷新令牌轮换及数据一致性检查均通过。百万用户夹具的初始 SQLite 文件约 1,209 MiB，包含关联数据和索引。详见[本地报告](benchmarks/local-scale.md)；这不等于百万并发，也不能推算线上 SLA 或实际账单。
