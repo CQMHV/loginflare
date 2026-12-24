@@ -4,20 +4,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import app from '../src/server/index';
 import { requestSource } from '../src/server/request-budget';
 import { harness, origin } from './helpers';
+import { observeSql } from './observe-sql';
 
 beforeEach(async () => { await applyD1Migrations(env.DB, env.TEST_MIGRATIONS); vi.stubGlobal('fetch', async () => Response.json({ success: true })); });
 afterEach(async () => { vi.unstubAllGlobals(); await reset(); });
 
-function observe(database: D1Database) {
-    const queries: string[] = [];
-    return { queries, database: new Proxy(database, { get(target, key) {
-        if (key === 'prepare') return (sql: string) => { queries.push(sql); return target.prepare(sql); };
-        const value = Reflect.get(target, key, target); return typeof value === 'function' ? value.bind(target) : value;
-    } }) };
-}
-
 it('rejects a coarse-limit hit before installation, session, or application SQL', async () => {
-    const client = harness(), meter = observe(env.DB), limit = vi.fn(async () => ({ success: false }));
+    const client = harness(), meter = observeSql(env.DB), limit = vi.fn(async () => ({ success: false }));
     const ctx = createExecutionContext();
     const response = await app.fetch(new Request(origin + '/api/readiness'), { ...client.bindings, DB: meter.database, REQUEST_LIMITER: { limit } }, ctx);
     await waitOnExecutionContext(ctx);
@@ -32,7 +25,7 @@ it('rejects a coarse-limit hit before installation, session, or application SQL'
 });
 
 it('fails closed if the coarse limiter is unavailable', async () => {
-    const client = harness(), meter = observe(env.DB), ctx = createExecutionContext();
+    const client = harness(), meter = observeSql(env.DB), ctx = createExecutionContext();
     const response = await app.fetch(new Request(origin + '/api/config'), { ...client.bindings, DB: meter.database, REQUEST_LIMITER: { async limit() { throw new Error('Unavailable'); } } }, ctx);
     await waitOnExecutionContext(ctx);
     expect(response.status).toBe(503); expect(meter.queries).toHaveLength(0);
@@ -47,7 +40,7 @@ it('groups IPv6 aliases and rotating suffixes without merging independent networ
 
 it('reads a session once per request and continues to observe immediate suspension and revocation', async () => {
     const client = harness(); await client.verify(); const cookie = await client.signin();
-    const meter = observe(env.DB); client.bindings.DB = meter.database;
+    const meter = observeSql(env.DB); client.bindings.DB = meter.database;
     const current = await client.request('/api/auth/get-session', { cookie });
     expect(current.status).toBe(200); expect(await current.json()).toHaveProperty('user.email', 'person@example.test');
     expect(meter.queries.filter((sql) => /from\s+"?session"?\s/i.test(sql))).toHaveLength(1);
@@ -61,7 +54,7 @@ it('reads a session once per request and continues to observe immediate suspensi
 
 it('reuses the account registry snapshot and avoids delivery scans for login-flow bookkeeping', async () => {
     const client = harness(); await client.verify(); const cookie = await client.signin();
-    const meter = observe(env.DB); client.bindings.DB = meter.database;
+    const meter = observeSql(env.DB); client.bindings.DB = meter.database;
     const accounts = await client.request('/api/browser/accounts', { cookie });
     expect(accounts.status).toBe(200);
     expect(meter.queries.filter((sql) => /FROM "browserAccount" a/.test(sql))).toHaveLength(1);
