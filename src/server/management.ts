@@ -51,7 +51,9 @@ management.get('/account/sessions', async (c) => {
     const now = new Date().toISOString();
     const rows = await c.env.DB.prepare(`SELECT "id", "token", "userId", "createdAt", "expiresAt", "ipAddress", "userAgent" FROM "session" WHERE "userId" = ? AND "expiresAt" > ?${boundary.sql} ORDER BY "createdAt" ${boundary.order}, "id" ${boundary.order} LIMIT ?`)
         .bind(identity.user.id, now, ...boundary.values, input.limit + 1).all<SessionRow>();
-    const other = await c.env.DB.prepare('SELECT 1 FROM "session" WHERE "userId" = ? AND "expiresAt" > ? AND "id" <> ? LIMIT 1')
-        .bind(identity.user.id, now, identity.session.id).first();
-    return c.json({ ...await pageResult(rows.results, input, (item) => ({ createdAt: item.createdAt, id: item.id })), hasOtherSessions: !!other });
+    // The lookahead row counts too. Only a cursor can hide all other sessions from this result.
+    const hasOtherSessions = rows.results.some((row) => row.id !== identity.session.id)
+        || (!!input.cursor && !!await c.env.DB.prepare('SELECT 1 FROM "session" WHERE "userId" = ? AND "expiresAt" > ? AND "id" <> ? LIMIT 1')
+            .bind(identity.user.id, now, identity.session.id).first());
+    return c.json({ ...await pageResult(rows.results, input, (item) => ({ createdAt: item.createdAt, id: item.id })), hasOtherSessions });
 });

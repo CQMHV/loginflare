@@ -115,6 +115,10 @@ describe('bounded account and application reads', () => {
         expect(first.items).toHaveLength(1);
         expect(first.items[0]!.id).toBe(identity.session.id);
         expect(first.hasOtherSessions).toBe(true);
+        const second = await page(client, `/api/account/sessions?limit=1&cursor=${first.pageInfo.nextCursor}`, cookie);
+        const back = await page(client, `/api/account/sessions?limit=1&cursor=${second.pageInfo.previousCursor}`, cookie);
+        expect(back.items).toEqual(first.items);
+        expect(back.hasOtherSessions).toBe(true);
         let current = await page<{ id: string; token: string; userId: string }>(client, '/api/account/sessions?limit=100', cookie);
         const all = [...current.items];
         current = await page(client, `/api/account/sessions?limit=100&cursor=${current.pageInfo.nextCursor}`, cookie);

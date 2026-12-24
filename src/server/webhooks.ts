@@ -98,10 +98,9 @@ webhooks.delete('/:id', async (c) => {
 });
 const deliveryFields = `d."id",d."eventId",d."subscriptionId",d."generation",d."status",d."attempts",d."totalAttempts",d."cycle",d."nextAttemptAt",d."lastCode",d."httpStatus",d."createdAt",d."completedAt",d."expiresAt",e."type",e."subjectId"`;
 webhooks.get('/deliveries', async (c) => {
-    const input = await readPageInput(new URL(c.req.url), c.env.BETTER_AUTH_SECRET, 'webhook-deliveries', 'admin', ['subscriptionId', 'eventId', 'status']), boundary = pageBoundary(input, 'id');
-    // Qualify the cursor columns shared by the joined event table.
-    const seek = boundary.sql.replaceAll('"createdAt"', 'd."createdAt"').replaceAll('"id"', 'd."id"');
-    const rows = await c.env.DB.prepare(`SELECT ${deliveryFields} FROM "webhookDelivery" d JOIN "businessEvent" e ON e."id" = d."eventId" WHERE 1=1 ${input.lookupField ? `AND d."${input.lookupField}" = ?` : ''} ${seek} ORDER BY d."createdAt" ${boundary.order}, d."id" ${boundary.order} LIMIT ?`)
+    const input = await readPageInput(new URL(c.req.url), c.env.BETTER_AUTH_SECRET, 'webhook-deliveries', 'admin', ['subscriptionId', 'eventId', 'status']);
+    const boundary = pageBoundary(input, 'id', 'd');
+    const rows = await c.env.DB.prepare(`SELECT ${deliveryFields} FROM "webhookDelivery" d JOIN "businessEvent" e ON e."id" = d."eventId" WHERE 1=1 ${input.lookupField ? `AND d."${input.lookupField}" = ?` : ''} ${boundary.sql} ORDER BY d."createdAt" ${boundary.order}, d."id" ${boundary.order} LIMIT ?`)
         .bind(...(input.lookupField ? [input.lookupValue!] : []), ...boundary.values, input.limit + 1).all<{ id: string; createdAt: string }>();
     return c.json(await pageResult(rows.results, input, (row) => ({ id: row.id, createdAt: row.createdAt })));
 });

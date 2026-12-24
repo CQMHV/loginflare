@@ -16,14 +16,15 @@ interface OwnerSummaryFields extends ApplicationOwnership { ownerName?: string |
 interface StoredApplication extends OwnerSummaryFields { metadata: string | null }
 
 function application(client: NativeClient, ownership: ApplicationOwnership) {
+    const scopes = client.scope?.split(' ').filter(Boolean) ?? [];
     return {
         clientId: client.client_id,
         name: client.client_name ?? client.client_id,
         type: client.token_endpoint_auth_method === 'none' ? 'spa' : 'web',
         redirectUris: client.redirect_uris,
         postLogoutRedirectUris: client.post_logout_redirect_uris ?? [],
-        scopes: client.scope?.split(' ').filter((scope) => identityScopes.includes(scope)) ?? [],
-        apiScopes: client.scope?.split(' ').filter((scope) => scope && !identityScopes.includes(scope)) ?? [],
+        scopes: scopes.filter((scope) => identityScopes.includes(scope)),
+        apiScopes: scopes.filter((scope) => !identityScopes.includes(scope)),
         disabled: client.disabled ?? false,
         ownerId: ownership.ownerId,
         ownerDisabled: !!ownership.ownerDisabled,
@@ -33,13 +34,15 @@ function application(client: NativeClient, ownership: ApplicationOwnership) {
 
 function createApplications(administrator: boolean) {
     const applications = new Hono<ApplicationEnv>();
-    const ownerSelection = administrator ? `, (SELECT "name" FROM "user" WHERE "id" = "oauthClient"."ownerId") AS "ownerName", (SELECT "email" FROM "user" WHERE "id" = "oauthClient"."ownerId") AS "ownerEmail"` : '';
+    const ownerSelection = administrator ? ', u."name" AS "ownerName", u."email" AS "ownerEmail"' : '';
+    const ownerJoin = administrator ? ' LEFT JOIN "user" u ON u."id" = a."ownerId"' : '';
     function ownerSummary(value: OwnerSummaryFields) {
         return administrator ? { owner: value.ownerId ? { id: value.ownerId, name: value.ownerName ?? '', email: value.ownerEmail ?? '' } : null } : {};
     }
     async function stored(c: Context<ApplicationEnv>, clientId: string): Promise<StoredApplication | null> {
-        return c.env.DB.prepare(`SELECT "ownerId", "ownerDisabled", "adminSuspended", "metadata"${ownerSelection} FROM "oauthClient"
-            WHERE "clientId" = ? AND "referenceId" = 'loginflare' AND "clientId" NOT IN (SELECT "clientId" FROM "machineApp") AND (? = 1 OR "ownerId" = ?)`)
+        return c.env.DB.prepare(`SELECT a."ownerId", a."ownerDisabled", a."adminSuspended", a."metadata"${ownerSelection}
+            FROM "oauthClient" a${ownerJoin} WHERE a."clientId" = ? AND a."referenceId" = 'loginflare'
+            AND a."clientId" NOT IN (SELECT "clientId" FROM "machineApp") AND (? = 1 OR a."ownerId" = ?)`)
             .bind(clientId, Number(administrator), c.var.identity.user.id).first<StoredApplication>();
     }
     applications.onError((error, c) => {
@@ -87,10 +90,13 @@ function createApplications(administrator: boolean) {
         if (!rate.allowed) { c.header('Retry-After', String(rate.retryAfter)); return c.json({ code: 'TOO_MANY_REQUESTS' }, 429); }
         if (!await applicationPrivileges(c.env, c.var.management)) return c.json({ code: 'FORBIDDEN' }, 403);
         const input = await readPageInput(new URL(c.req.url), c.env.BETTER_AUTH_SECRET, 'applications', administrator ? 'loginflare' : `developer:${c.var.identity.user.id}`, ['clientId', 'name']);
-        const boundary = pageBoundary(input, 'clientId');
-        const filter = input.lookupField ? ` AND "${input.lookupField}" = ?` : '';
-        const ownerFilter = administrator ? '' : ' AND "ownerId" = ?';
-        const clients = await c.env.DB.prepare(`SELECT "clientId", "name", "tokenEndpointAuthMethod", "disabled", "createdAt", "ownerId", "ownerDisabled", "adminSuspended"${ownerSelection} FROM "oauthClient" WHERE "referenceId" = ? AND "clientId" NOT IN (SELECT "clientId" FROM "machineApp")${ownerFilter}${filter}${boundary.sql} ORDER BY "createdAt" ${boundary.order}, "clientId" ${boundary.order} LIMIT ?`)
+        const boundary = pageBoundary(input, 'clientId', 'a');
+        const filter = input.lookupField ? ` AND a."${input.lookupField}" = ?` : '';
+        const ownerFilter = administrator ? '' : ' AND a."ownerId" = ?';
+        const clients = await c.env.DB.prepare(`SELECT a."clientId", a."name", a."tokenEndpointAuthMethod", a."disabled", a."createdAt",
+            a."ownerId", a."ownerDisabled", a."adminSuspended"${ownerSelection}
+            FROM "oauthClient" a${ownerJoin} WHERE a."referenceId" = ? AND a."clientId" NOT IN (SELECT "clientId" FROM "machineApp")${ownerFilter}${filter}${boundary.sql}
+            ORDER BY a."createdAt" ${boundary.order}, a."clientId" ${boundary.order} LIMIT ?`)
             .bind('loginflare', ...(administrator ? [] : [c.var.identity.user.id]), ...(input.lookupValue ? [input.lookupValue] : []), ...boundary.values, input.limit + 1)
             .all<OwnerSummaryFields & { clientId: string; name: string | null; tokenEndpointAuthMethod: string; disabled: number | null; createdAt: string }>();
         const items = clients.results.map((client) => ({ clientId: client.clientId, name: client.name ?? client.clientId, type: client.tokenEndpointAuthMethod === 'none' ? 'spa' : 'web', disabled: !!client.disabled, createdAt: client.createdAt, ownerId: client.ownerId, ownerDisabled: !!client.ownerDisabled, adminSuspended: !!client.adminSuspended, ...ownerSummary(client) }));

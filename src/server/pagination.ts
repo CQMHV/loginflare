@@ -66,12 +66,13 @@ export async function readPageInput(url: URL, secret: string, entity: string, ow
     } catch { throw new PaginationError('INVALID_CURSOR'); }
 }
 
-export function pageBoundary(input: PageInput, idColumn: string): { sql: string; values: string[]; order: 'ASC' | 'DESC' } {
+export function pageBoundary(input: PageInput, idColumn: 'id' | 'clientId', alias?: 'a' | 'd'): { sql: string; values: string[]; order: 'ASC' | 'DESC' } {
     const previous = input.cursor?.direction === 'previous';
     if (!input.cursor) return { sql: '', values: [], order: 'DESC' };
     const operator = previous ? '>' : '<';
+    const prefix = alias ? `${alias}.` : '';
     return {
-        sql: ` AND ("createdAt", "${idColumn}") ${operator} (?, ?)`,
+        sql: ` AND (${prefix}"createdAt", ${prefix}"${idColumn}") ${operator} (?, ?)`,
         values: [input.cursor.position.createdAt, input.cursor.position.id],
         order: previous ? 'ASC' : 'DESC',
     };

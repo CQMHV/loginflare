@@ -52,6 +52,15 @@ it('reads a session once per request and continues to observe immediate suspensi
     expect(await (await client.request('/api/auth/get-session', { cookie })).json()).toBeNull();
 });
 
+it('uses the first session page itself to determine whether another session exists', async () => {
+    const client = harness(); await client.verify(); const cookie = await client.signin();
+    const meter = observeSql(env.DB); client.bindings.DB = meter.database;
+    const response = await client.request('/api/account/sessions?limit=1', { cookie });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ hasOtherSessions: false });
+    expect(meter.queries.some((sql) => /SELECT 1 FROM "session" WHERE "userId"/i.test(sql))).toBe(false);
+});
+
 it('reuses the account registry snapshot and avoids delivery scans for login-flow bookkeeping', async () => {
     const client = harness(); await client.verify(); const cookie = await client.signin();
     const meter = observeSql(env.DB); client.bindings.DB = meter.database;

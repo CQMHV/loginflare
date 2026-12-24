@@ -53,7 +53,7 @@ Lists seek through descending `(createdAt, id)` indexes, or `(createdAt, clientI
 
 The paginated account and administrator views offer Previous, Next, and Return to latest and report only the current page's size. They preserve the cursor and applicable search in the URL across reloads and detail navigation. Submitting a changed lookup starts at the latest matching records. The developer workspace uses a bounded request to show all owned applications within the personal limit of 20 as cards, without search or pagination controls. Lists are live reads, not database snapshots: concurrent edits and deletions can change visible records. Return to latest restarts from the current newest boundary.
 
-`hasOtherSessions` is an independent existence check across the owner's active sessions. The ability to revoke other sessions does not depend on how many records happen to be on the current page. The current-session badge compares stable session IDs.
+`hasOtherSessions` covers all of the owner's active sessions. The server checks the page and its lookahead row first. If a cursor could hide every other session, a separate existence query resolves the flag. The current-session badge compares stable session IDs.
 
 ## Indexed protocol lookups
 

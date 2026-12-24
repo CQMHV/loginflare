@@ -35,12 +35,11 @@ accountApplications.use('*', async (c, next) => {
 
 accountApplications.get('/', async (c) => {
     const input = await readPageInput(new URL(c.req.url), c.env.BETTER_AUTH_SECRET, 'account-applications', c.var.identity.user.id, []);
-    const boundary = pageBoundary(input, 'clientId');
-    const rows = await c.env.DB.prepare(`SELECT "clientId", "scopes", "createdAt",
-        (SELECT "name" FROM "oauthClient" WHERE "clientId" = "oauthAccountApplication"."clientId") AS "name",
-        (SELECT "disabled" FROM "oauthClient" WHERE "clientId" = "oauthAccountApplication"."clientId") AS "disabled"
-        FROM "oauthAccountApplication" WHERE "userId" = ?${boundary.sql}
-        ORDER BY "createdAt" ${boundary.order}, "clientId" ${boundary.order} LIMIT ?`)
+    const boundary = pageBoundary(input, 'clientId', 'a');
+    const rows = await c.env.DB.prepare(`SELECT a."clientId", a."scopes", a."createdAt", c."name", c."disabled"
+        FROM "oauthAccountApplication" a LEFT JOIN "oauthClient" c ON c."clientId" = a."clientId"
+        WHERE a."userId" = ?${boundary.sql}
+        ORDER BY a."createdAt" ${boundary.order}, a."clientId" ${boundary.order} LIMIT ?`)
         .bind(c.var.identity.user.id, ...boundary.values, input.limit + 1)
         .all<{ clientId: string; name: string | null; scopes: string; createdAt: string; disabled: number | null }>();
     const items = rows.results.map((row) => ({ clientId: row.clientId, name: row.name ?? row.clientId,
