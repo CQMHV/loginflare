@@ -93,7 +93,7 @@ export function createAccessManagement(service = false) {
         const boundary = pageBoundary(input, 'id');
         const rows = await c.env.DB.prepare(`SELECT ${resourceColumns} FROM "oauthResource" WHERE "id" <> 'loginflare-management'${input.lookupField ? ` AND "${input.lookupField}" = ?` : ''}${boundary.sql} ORDER BY "createdAt" ${boundary.order}, "id" ${boundary.order} LIMIT ?`)
             .bind(...(input.lookupValue ? [input.lookupValue] : []), ...boundary.values, input.limit + 1).all<Resource>();
-        return c.json(await pageResult(rows.results.map(present), input, c.env.BETTER_AUTH_SECRET, (item) => ({ id: item.id, createdAt: item.createdAt })));
+        return c.json(await pageResult(rows.results.map(present), input, (item) => ({ id: item.id, createdAt: item.createdAt })));
     });
     accessManagement.post('/resources', async (c) => {
         const data = resourceCreate.parse(await body(c)), resourceId = crypto.randomUUID(), now = new Date().toISOString();
@@ -123,7 +123,7 @@ export function createAccessManagement(service = false) {
         const boundary = pageBoundary(input, 'id');
         const rows = await c.env.DB.prepare(`SELECT * FROM "apiPermission" WHERE 1=1${input.lookupField ? ` AND "${input.lookupField}" = ?` : ''}${boundary.sql} ORDER BY "createdAt" ${boundary.order}, "id" ${boundary.order} LIMIT ?`)
             .bind(...(input.lookupValue ? [input.lookupValue] : []), ...boundary.values, input.limit + 1).all<Permission>();
-        return c.json(await pageResult(rows.results, input, c.env.BETTER_AUTH_SECRET, (item) => ({ id: item.id, createdAt: item.createdAt })));
+        return c.json(await pageResult(rows.results, input, (item) => ({ id: item.id, createdAt: item.createdAt })));
     });
     accessManagement.post('/resources/:id/permissions', async (c) => {
         const data = permissionCreate.parse(await body(c)), row = await resource(c);
@@ -151,7 +151,7 @@ export function createAccessManagement(service = false) {
         const boundary = pageBoundary(input, 'clientId');
         const rows = await c.env.DB.prepare(`SELECT "clientId", "name", "createdAt" FROM "oauthClient" WHERE "clientId" IN (SELECT "clientId" FROM "oauthClientResource" WHERE "resourceId" = ?) AND "clientId" NOT IN (SELECT "clientId" FROM "machineApp")${boundary.sql} ORDER BY "createdAt" ${boundary.order}, "clientId" ${boundary.order} LIMIT ?`)
             .bind(row.identifier, ...boundary.values, input.limit + 1).all<{ clientId: string; name: string; createdAt: string }>();
-        return c.json(await pageResult(rows.results, input, c.env.BETTER_AUTH_SECRET, (item) => ({ id: item.clientId, createdAt: item.createdAt })));
+        return c.json(await pageResult(rows.results, input, (item) => ({ id: item.clientId, createdAt: item.createdAt })));
     });
     accessManagement.post('/resources/:id/applications', async (c) => {
         const data = z.object({ clientId: z.string().min(1).max(255) }).strict().parse(await body(c)), row = await resource(c);
@@ -171,7 +171,7 @@ export function createAccessManagement(service = false) {
         const boundary = pageBoundary(input, 'id');
         const rows = await c.env.DB.prepare(`SELECT * FROM "apiRole" WHERE 1=1${input.lookupField ? ' AND "name" = ?' : ''}${boundary.sql} ORDER BY "createdAt" ${boundary.order}, "id" ${boundary.order} LIMIT ?`)
             .bind(...(input.lookupValue ? [input.lookupValue] : []), ...boundary.values, input.limit + 1).all<Role>();
-        return c.json(await pageResult(rows.results, input, c.env.BETTER_AUTH_SECRET, (item) => ({ id: item.id, createdAt: item.createdAt })));
+        return c.json(await pageResult(rows.results, input, (item) => ({ id: item.id, createdAt: item.createdAt })));
     });
     accessManagement.post('/roles', async (c) => {
         const data = roleCreate.parse(await body(c));

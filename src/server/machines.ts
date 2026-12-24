@@ -76,7 +76,7 @@ machines.get('/applications', async (c) => {
         ORDER BY "createdAt" ${boundary.order}, "clientId" ${boundary.order} LIMIT ?`)
         .bind(...(input.lookupValue ? [input.lookupValue] : []), ...boundary.values, input.limit + 1).all<Machine & { roleIds: string }>();
     const items = rows.results.map((row) => ({ ...row, disabled: !!row.disabled, roleIds: JSON.parse(row.roleIds) as string[] }));
-    return c.json({ ...await pageResult(items, input, c.env.BETTER_AUTH_SECRET, (item) => ({ id: item.clientId, createdAt: item.createdAt })), issuer: `${c.env.AUTH_URL}/api/auth`, managementResource });
+    return c.json({ ...await pageResult(items, input, (item) => ({ id: item.clientId, createdAt: item.createdAt })), issuer: `${c.env.AUTH_URL}/api/auth`, managementResource });
 });
 machines.post('/applications', async (c) => {
     const data = z.object({ name }).strict().parse(await body(c));
@@ -121,7 +121,7 @@ machines.put('/applications/:clientId/roles', async (c) => {
 machines.get('/roles', async (c) => {
     const input = await readPageInput(new URL(c.req.url), c.env.BETTER_AUTH_SECRET, 'machine-roles', c.var.identity.user.id, ['name']), boundary = pageBoundary(input, 'id');
     const rows = await c.env.DB.prepare(`SELECT * FROM "machineRole" WHERE 1=1${input.lookupField ? ' AND "name" = ?' : ''}${boundary.sql} ORDER BY "createdAt" ${boundary.order}, "id" ${boundary.order} LIMIT ?`).bind(...(input.lookupValue ? [input.lookupValue] : []), ...boundary.values, input.limit + 1).all<Role>();
-    return c.json(await pageResult(rows.results, input, c.env.BETTER_AUTH_SECRET, (item) => ({ id: item.id, createdAt: item.createdAt })));
+    return c.json(await pageResult(rows.results, input, (item) => ({ id: item.id, createdAt: item.createdAt })));
 });
 async function validPermissions(c: Context<MachineEnv>, values: string[]) {
     return (await c.env.DB.prepare('SELECT COUNT(*) AS n FROM "apiPermission" WHERE "id" IN (SELECT value FROM json_each(?))').bind(JSON.stringify(values)).first<number>('n')) === values.length;

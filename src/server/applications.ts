@@ -94,7 +94,7 @@ function createApplications(administrator: boolean) {
             .bind('loginflare', ...(administrator ? [] : [c.var.identity.user.id]), ...(input.lookupValue ? [input.lookupValue] : []), ...boundary.values, input.limit + 1)
             .all<OwnerSummaryFields & { clientId: string; name: string | null; tokenEndpointAuthMethod: string; disabled: number | null; createdAt: string }>();
         const items = clients.results.map((client) => ({ clientId: client.clientId, name: client.name ?? client.clientId, type: client.tokenEndpointAuthMethod === 'none' ? 'spa' : 'web', disabled: !!client.disabled, createdAt: client.createdAt, ownerId: client.ownerId, ownerDisabled: !!client.ownerDisabled, adminSuspended: !!client.adminSuspended, ...ownerSummary(client) }));
-        return c.json({ ...await pageResult(items, input, c.env.BETTER_AUTH_SECRET, (item) => ({ createdAt: item.createdAt, id: item.clientId })), issuer: `${c.env.AUTH_URL}/api/auth` });
+        return c.json({ ...await pageResult(items, input, (item) => ({ createdAt: item.createdAt, id: item.clientId })), issuer: `${c.env.AUTH_URL}/api/auth` });
     });
 
     applications.post('/', async (c) => {

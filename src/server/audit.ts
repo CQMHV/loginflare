@@ -75,7 +75,7 @@ export function createAuditLogs(service = false) {
         const rows = await c.env.DB.prepare(`SELECT ${fields} FROM "auditLog" WHERE "expiresAt" > ?${filter}${boundary.sql}
             ORDER BY "createdAt" ${boundary.order}, "id" ${boundary.order} LIMIT ?`)
             .bind(Date.now(), ...(input.lookupValue ? [input.lookupValue] : []), ...boundary.values, input.limit + 1).all<AuditRow>();
-        return c.json(await pageResult(rows.results, input, c.env.BETTER_AUTH_SECRET, (item) => ({ createdAt: item.createdAt, id: item.id })));
+        return c.json(await pageResult(rows.results, input, (item) => ({ createdAt: item.createdAt, id: item.id })));
     });
     auditLogs.get('/:id', async (c) => {
         if (!/^[a-f0-9-]{36}$/.test(c.req.param('id')) || new URL(c.req.url).search) return c.json({ code: 'INVALID_INPUT' }, 400);

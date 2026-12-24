@@ -56,7 +56,7 @@ export default {
             if (!anchor) return new Response('Missing fixture', { status: 400 });
             const rows = await env.DB.prepare('SELECT "id", "createdAt" FROM "user" WHERE ("createdAt", "id") <= (?, ?) ORDER BY "createdAt" DESC, "id" DESC LIMIT 21').bind(anchor.createdAt, anchor.id).all<{ id: string; createdAt: string }>();
             const input = await readPageInput(new URL('/api/admin/users', bindings.AUTH_URL), bindings.BETTER_AUTH_SECRET, 'users', 'administrators', ['id', 'username', 'email']);
-            response = Response.json(await pageResult(rows.results, input, bindings.BETTER_AUTH_SECRET, (row) => row));
+            response = Response.json(await pageResult(rows.results, input, (row) => row));
         } else {
             response = await production.fetch(request, env, context);
         }

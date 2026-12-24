@@ -38,7 +38,7 @@ management.get('/admin/users', async (c) => {
     const result = await c.env.DB.prepare(`SELECT "id", "name", "username", "image", "email", "emailVerified", "role", "banned", "createdAt" FROM "user"${filter}${boundary.sql} ORDER BY "createdAt" ${boundary.order}, "id" ${boundary.order} LIMIT ?`)
         .bind(...(input.lookupValue ? [input.lookupValue] : []), ...boundary.values, input.limit + 1).all<UserRow>();
     const rows = result.results.map((user) => ({ ...user, emailVerified: !!user.emailVerified, banned: !!user.banned }));
-    return c.json(await pageResult(rows, input, c.env.BETTER_AUTH_SECRET, (item) => ({ createdAt: item.createdAt, id: item.id })));
+    return c.json(await pageResult(rows, input, (item) => ({ createdAt: item.createdAt, id: item.id })));
 });
 
 interface SessionRow { id: string; token: string; userId: string; createdAt: string; expiresAt: string; ipAddress: string | null; userAgent: string | null }
@@ -53,5 +53,5 @@ management.get('/account/sessions', async (c) => {
         .bind(identity.user.id, now, ...boundary.values, input.limit + 1).all<SessionRow>();
     const other = await c.env.DB.prepare('SELECT 1 FROM "session" WHERE "userId" = ? AND "expiresAt" > ? AND "id" <> ? LIMIT 1')
         .bind(identity.user.id, now, identity.session.id).first();
-    return c.json({ ...await pageResult(rows.results, input, c.env.BETTER_AUTH_SECRET, (item) => ({ createdAt: item.createdAt, id: item.id })), hasOtherSessions: !!other });
+    return c.json({ ...await pageResult(rows.results, input, (item) => ({ createdAt: item.createdAt, id: item.id })), hasOtherSessions: !!other });
 });

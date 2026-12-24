@@ -4,7 +4,14 @@ export class PaginationError extends Error {
 
 export interface PagePosition { createdAt: string; id: string }
 interface Cursor { version: 1; scope: string; direction: 'next' | 'previous'; position: PagePosition }
-export interface PageInput { limit: number; cursor?: Cursor; lookupField?: string; lookupValue?: string; scope: string }
+export interface PageInput {
+    limit: number;
+    cursor?: Cursor;
+    lookupField?: string;
+    lookupValue?: string;
+    scope: string;
+    key: () => Promise<CryptoKey>;
+}
 const encoder = new TextEncoder();
 
 function encode(bytes: Uint8Array): string {
@@ -19,9 +26,9 @@ function decode(value: string): Uint8Array<ArrayBuffer> {
 async function signingKey(secret: string): Promise<CryptoKey> {
     return crypto.subtle.importKey('raw', encoder.encode(`loginflare:pagination:v1:${secret}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
 }
-async function signCursor(secret: string, cursor: Cursor): Promise<string> {
+async function signCursor(key: CryptoKey, cursor: Cursor): Promise<string> {
     const payload = encode(encoder.encode(JSON.stringify(cursor)));
-    const signature = new Uint8Array(await crypto.subtle.sign('HMAC', await signingKey(secret), encoder.encode(payload)));
+    const signature = new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(payload)));
     return `${payload}.${encode(signature)}`;
 }
 
@@ -38,14 +45,17 @@ export async function readPageInput(url: URL, secret: string, entity: string, ow
     if ((lookupField === undefined) !== (lookupValue === undefined) || (lookupField !== undefined && (!fields.includes(lookupField) || !lookupValue || lookupValue.length > 254))) throw new PaginationError('INVALID_INPUT');
     if (lookupField === 'email' || lookupField === 'username') lookupValue = lookupValue?.toLowerCase();
     const scope = encode(new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(JSON.stringify({ entity, owner, lookupField, lookupValue })))));
-    const input: PageInput = { limit, lookupField, lookupValue, scope };
+    // A single page can verify an incoming cursor and sign two outgoing ones.
+    // Keep the key local to that page and skip the import if it needs no cursor.
+    let key: Promise<CryptoKey> | undefined;
+    const input: PageInput = { limit, lookupField, lookupValue, scope, key: () => key ??= signingKey(secret) };
     const token = parameters.get('cursor');
     if (token === null) return input;
     try {
         if (!token || token.length > 2048) throw new PaginationError('INVALID_CURSOR');
         const parts = token.split('.');
         if (parts.length !== 2) throw new PaginationError('INVALID_CURSOR');
-        if (!await crypto.subtle.verify('HMAC', await signingKey(secret), decode(parts[1]!), encoder.encode(parts[0]!))) throw new PaginationError('INVALID_CURSOR');
+        if (!await crypto.subtle.verify('HMAC', await input.key(), decode(parts[1]!), encoder.encode(parts[0]!))) throw new PaginationError('INVALID_CURSOR');
         const cursor = JSON.parse(new TextDecoder().decode(decode(parts[0]!))) as Cursor;
         if (cursor.version !== 1 || cursor.scope !== scope || !['next', 'previous'].includes(cursor.direction)
             || typeof cursor.position?.id !== 'string' || !cursor.position.id || cursor.position.id.length > 255
@@ -67,19 +77,19 @@ export function pageBoundary(input: PageInput, idColumn: string): { sql: string;
     };
 }
 
-export async function pageResult<T>(rows: T[], input: PageInput, secret: string, position: (item: T) => PagePosition) {
+export async function pageResult<T>(rows: T[], input: PageInput, position: (item: T) => PagePosition) {
     const extra = rows.length > input.limit;
     let items = rows.slice(0, input.limit);
     const previous = input.cursor?.direction === 'previous';
     if (previous) items = items.reverse();
     const hasNext = previous ? !!input.cursor : extra;
     const hasPrevious = previous ? extra : !!input.cursor;
-    const make = (item: T, direction: Cursor['direction']) => signCursor(secret, { version: 1, scope: input.scope, direction, position: position(item) });
-    return {
-        items,
-        pageInfo: {
-            nextCursor: items.length && hasNext ? await make(items.at(-1)!, 'next') : null,
-            previousCursor: items.length && hasPrevious ? await make(items[0]!, 'previous') : null,
-        },
-    };
+    if (!items.length || (!hasNext && !hasPrevious)) return { items, pageInfo: { nextCursor: null, previousCursor: null } };
+    const key = await input.key();
+    const make = (item: T, direction: Cursor['direction']) => signCursor(key, { version: 1, scope: input.scope, direction, position: position(item) });
+    const [nextCursor, previousCursor] = await Promise.all([
+        hasNext ? make(items.at(-1)!, 'next') : null,
+        hasPrevious ? make(items[0]!, 'previous') : null,
+    ]);
+    return { items, pageInfo: { nextCursor, previousCursor } };
 }

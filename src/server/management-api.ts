@@ -98,7 +98,7 @@ managementApi.get('/users', async (c) => {
     const input = await readPageInput(new URL(c.req.url), c.env.BETTER_AUTH_SECRET, 'management-users', c.var.actorId, ['id', 'email', 'username']), boundary = pageBoundary(input, 'id');
     const rows = await c.env.DB.prepare(`SELECT ${userColumns} FROM "user" WHERE 1=1${input.lookupField ? ` AND "${input.lookupField}" = ?` : ''}${boundary.sql} ORDER BY "createdAt" ${boundary.order}, "id" ${boundary.order} LIMIT ?`)
         .bind(...(input.lookupValue ? [input.lookupValue] : []), ...boundary.values, input.limit + 1).all<ManagedUser>();
-    return c.json(await pageResult(rows.results.map(presentUser), input, c.env.BETTER_AUTH_SECRET, (row) => ({ id: row.id, createdAt: row.createdAt })));
+    return c.json(await pageResult(rows.results.map(presentUser), input, (row) => ({ id: row.id, createdAt: row.createdAt })));
 });
 managementApi.get('/users/:userId', async (c) => {
     const row = await c.env.DB.prepare(`SELECT ${userColumns} FROM "user" WHERE "id" = ?`).bind(c.req.param('userId')).first<ManagedUser>();
@@ -153,7 +153,7 @@ managementApi.get('/applications', async (c) => {
     const input = await readPageInput(new URL(c.req.url), c.env.BETTER_AUTH_SECRET, 'management-applications', c.var.actorId, ['clientId', 'name']), boundary = pageBoundary(input, 'clientId');
     const rows = await c.env.DB.prepare(`SELECT ${clientColumns} FROM "oauthClient" WHERE "referenceId" = 'loginflare' AND "clientId" NOT IN (SELECT "clientId" FROM "machineApp")${input.lookupField ? ` AND "${input.lookupField}" = ?` : ''}${boundary.sql} ORDER BY "createdAt" ${boundary.order}, "clientId" ${boundary.order} LIMIT ?`)
         .bind(...(input.lookupValue ? [input.lookupValue] : []), ...boundary.values, input.limit + 1).all<ClientRow>();
-    return c.json(await pageResult(rows.results.map(presentClient), input, c.env.BETTER_AUTH_SECRET, (item) => ({ id: item.clientId, createdAt: item.createdAt })));
+    return c.json(await pageResult(rows.results.map(presentClient), input, (item) => ({ id: item.clientId, createdAt: item.createdAt })));
 });
 managementApi.post('/applications', async (c) => {
     const input = applicationCreateSchema.safeParse(await body(c));

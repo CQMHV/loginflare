@@ -48,7 +48,7 @@ async function target(value: string) {
 webhooks.get('/', async (c) => {
     const input = await readPageInput(new URL(c.req.url), c.env.BETTER_AUTH_SECRET, 'webhooks', 'admin', []), boundary = pageBoundary(input, 'id');
     const rows = await c.env.DB.prepare(`SELECT ${receipt} FROM "webhookSubscription" WHERE 1=1 ${boundary.sql} ORDER BY "createdAt" ${boundary.order}, "id" ${boundary.order} LIMIT ?`).bind(...boundary.values, input.limit + 1).all<{ id: string; createdAt: string }>();
-    return c.json(await pageResult(rows.results, input, c.env.BETTER_AUTH_SECRET, (row) => ({ id: row.id, createdAt: row.createdAt })));
+    return c.json(await pageResult(rows.results, input, (row) => ({ id: row.id, createdAt: row.createdAt })));
 });
 webhooks.post('/', async (c) => {
     const input = config.safeParse(await c.req.json().catch(() => null)); if (!input.success) return c.json({ code: 'INVALID_INPUT' }, 400);
@@ -103,7 +103,7 @@ webhooks.get('/deliveries', async (c) => {
     const seek = boundary.sql.replaceAll('"createdAt"', 'd."createdAt"').replaceAll('"id"', 'd."id"');
     const rows = await c.env.DB.prepare(`SELECT ${deliveryFields} FROM "webhookDelivery" d JOIN "businessEvent" e ON e."id" = d."eventId" WHERE 1=1 ${input.lookupField ? `AND d."${input.lookupField}" = ?` : ''} ${seek} ORDER BY d."createdAt" ${boundary.order}, d."id" ${boundary.order} LIMIT ?`)
         .bind(...(input.lookupField ? [input.lookupValue!] : []), ...boundary.values, input.limit + 1).all<{ id: string; createdAt: string }>();
-    return c.json(await pageResult(rows.results, input, c.env.BETTER_AUTH_SECRET, (row) => ({ id: row.id, createdAt: row.createdAt })));
+    return c.json(await pageResult(rows.results, input, (row) => ({ id: row.id, createdAt: row.createdAt })));
 });
 webhooks.get('/deliveries/:id', async (c) => {
     if (!/^[a-f0-9]{32}$/.test(c.req.param('id')) || new URL(c.req.url).search) return c.json({ code: 'INVALID_INPUT' }, 400);

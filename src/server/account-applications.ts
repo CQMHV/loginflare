@@ -45,7 +45,7 @@ accountApplications.get('/', async (c) => {
         .all<{ clientId: string; name: string | null; scopes: string; createdAt: string; disabled: number | null }>();
     const items = rows.results.map((row) => ({ clientId: row.clientId, name: row.name ?? row.clientId,
         scopes: JSON.parse(row.scopes) as string[], authorizedAt: row.createdAt, disabled: !!row.disabled }));
-    return c.json(await pageResult(items, input, c.env.BETTER_AUTH_SECRET, (item) => ({ createdAt: item.authorizedAt, id: item.clientId })));
+    return c.json(await pageResult(items, input, (item) => ({ createdAt: item.authorizedAt, id: item.clientId })));
 });
 
 accountApplications.post('/:clientId/revoke', async (c) => {

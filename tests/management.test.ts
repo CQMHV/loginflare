@@ -2,6 +2,7 @@ import { env } from 'cloudflare:workers';
 import { applyD1Migrations, reset } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { harness, session } from './helpers';
+import { pageResult, readPageInput } from '../src/server/pagination';
 
 interface Page<T> { items: T[]; pageInfo: { nextCursor: string | null; previousCursor: string | null }; hasOtherSessions?: boolean }
 interface ListedUser { id: string; username: string; email: string; createdAt: string }
@@ -30,6 +31,29 @@ async function page<T>(client: ReturnType<typeof harness>, path: string, cookie:
     expect(result).not.toHaveProperty('total');
     return result;
 }
+
+it('imports the cursor key once across verification and both outgoing signatures, scoped to this page', async () => {
+    const secret = crypto.randomUUID();
+    const url = new URL('https://example.test/?limit=1');
+    const read = (key = secret) => readPageInput(url, key, 'users', 'administrators', []);
+    const position = (id: string) => ({ createdAt: date, id });
+    const first = await pageResult(['c', 'b'], await read(), position);
+    url.searchParams.set('cursor', first.pageInfo.nextCursor!);
+    const imports = vi.spyOn(crypto.subtle, 'importKey');
+    try {
+        const single = await readPageInput(new URL('https://example.test/'), secret, 'users', 'administrators', []);
+        await pageResult(['a'], single, position);
+        expect(imports).not.toHaveBeenCalled();
+        const middle = await pageResult(['b', 'a'], await read(), position);
+        expect(imports).toHaveBeenCalledTimes(1);
+        url.searchParams.set('cursor', middle.pageInfo.nextCursor!);
+        expect((await read()).cursor).toMatchObject({ direction: 'next', position: position('b') });
+        url.searchParams.set('cursor', middle.pageInfo.previousCursor!);
+        expect((await read()).cursor).toMatchObject({ direction: 'previous', position: position('b') });
+        await expect(read(crypto.randomUUID())).rejects.toMatchObject({ code: 'INVALID_CURSOR' });
+        expect(imports).toHaveBeenCalledTimes(4);
+    } finally { imports.mockRestore(); }
+});
 
 describe('bounded account and application reads', () => {
     it('seeks all users beyond the native 100-row default with stable ties and reverse navigation', async () => {
