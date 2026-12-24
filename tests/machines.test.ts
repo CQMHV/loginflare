@@ -5,6 +5,8 @@ import { createLocalJWKSet, decodeJwt, decodeProtectedHeader, jwtVerify } from '
 import app from '../src/server/index';
 import { harness, origin, password, session } from './helpers';
 import { managementResource, managementScopes } from '../src/shared/machines';
+import { machineAccess } from '../src/server/machine-policy';
+import { observeSql } from './observe-sql';
 
 const issuer = `${origin}/api/auth`, audience = 'https://machine-orders.example.test';
 type Client = ReturnType<typeof harness>;
@@ -47,6 +49,19 @@ async function fixture() {
     return { client, cookie, resource, permission, role, machine };
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
+it('reads the machine version, linked resource and assigned scopes in one statement', async () => {
+    const { client, machine } = await fixture();
+    const { database, queries } = observeSql(env.DB);
+    client.bindings.DB = database;
+    const version = await machineAccess(client.bindings, machine.clientId, [audience], ['machine-orders:read']);
+    expect(version).toBeTypeOf('number');
+    expect(queries).toHaveLength(1);
+    queries.length = 0;
+    expect(await machineAccess(client.bindings, machine.clientId, [managementResource], ['management:users:read'], version!)).toBe(version);
+    expect(queries).toHaveLength(1);
+    expect(await machineAccess(client.bindings, machine.clientId, [audience], ['management:users:read'])).toBeNull();
+    expect(await machineAccess(client.bindings, machine.clientId, [audience], ['machine-orders:read'], version! + 1)).toBeNull();
+});
 async function protocol(f: Fixture, endpoint: string, form?: Record<string, string>, secret = f.machine.clientSecret, clientId = f.machine.clientId) {
     const context = createExecutionContext();
     const response = await app.fetch(new Request(`${issuer}${endpoint}`, {

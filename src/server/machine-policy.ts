@@ -10,16 +10,16 @@ export interface MachinePrincipal {
 
 export async function machineAccess(env: Env, clientId: string, resources: string[], scopes: string[], version?: number): Promise<number | null> {
     if (resources.length !== 1 || !scopes.length || scopes.length > 100 || new Set(scopes).size !== scopes.length) return null;
-    const machine = await env.DB.prepare(`SELECT m."version" FROM "machineApp" m JOIN "oauthClient" c ON c."clientId" = m."clientId"
+    const requested = JSON.stringify(scopes);
+    // Bind the client and resource directly inside the UNION view so both arms use their indexes.
+    return env.DB.prepare(`SELECT m."version" FROM "machineApp" m JOIN "oauthClient" c ON c."clientId" = m."clientId"
         JOIN "oauthClientResource" link ON link."clientId" = c."clientId" JOIN "oauthResource" r ON r."identifier" = link."resourceId"
         WHERE c."clientId" = ? AND c."referenceId" = 'loginflare' AND coalesce(c."disabled", 0) = 0 AND coalesce(r."disabled", 0) = 0
         AND r."identifier" = ? AND (? IS NULL OR m."version" = ?)
-        AND NOT EXISTS (SELECT 1 FROM json_each(?) requested WHERE requested.value NOT IN (SELECT value FROM json_each(c."clientCredentialsScopes")))`)
-        .bind(clientId, resources[0], version ?? null, version ?? null, JSON.stringify(scopes)).first<{ version: number }>();
-    if (!machine) return null;
-    const count = await env.DB.prepare(`SELECT COUNT(DISTINCT "scope") AS n FROM "machineScope" WHERE "clientId" = ? AND "resource" = ? AND "scope" IN (SELECT value FROM json_each(?))`)
-        .bind(clientId, resources[0], JSON.stringify(scopes)).first<number>('n');
-    return count === scopes.length ? machine.version : null;
+        AND NOT EXISTS (SELECT 1 FROM json_each(?) requested WHERE requested.value NOT IN (SELECT value FROM json_each(c."clientCredentialsScopes")))
+        AND (SELECT COUNT(DISTINCT "scope") FROM "machineScope" WHERE "clientId" = ? AND "resource" = ?
+            AND "scope" IN (SELECT value FROM json_each(?))) = ?`)
+        .bind(clientId, resources[0], version ?? null, version ?? null, requested, clientId, resources[0], requested, scopes.length).first<number>('version');
 }
 
 /** Consumes only payloads verified by native introspection or JOSE with our signing keys. */
