@@ -317,7 +317,7 @@ export function socialAuthentication(env: Env, selected?: LoadedConnection) {
                 if (!['authenticated', 'linked'].includes(flow.stage) || identity.user.id !== flow.userId || identity.session.id !== data.verifiedSessionId || identity.user.image || !data.profile?.image) fail();
                 const image = await socialFetch(data.profile.image, {}, maximumSourceBytes);
                 const inspected = inspectImage(image.bytes);
-                return new Response(Uint8Array.from(image.bytes).buffer, { headers: { 'Content-Type': inspected.mime, 'Cache-Control': 'no-store' } });
+                return new Response(image.bytes, { headers: { 'Content-Type': inspected.mime, 'Cache-Control': 'no-store' } });
             }),
             socialSecurity: createAuthEndpoint('/social/security', { method: 'GET', use: [sessionMiddleware] }, async (ctx) => {
                 const user = ctx.context.session.user;

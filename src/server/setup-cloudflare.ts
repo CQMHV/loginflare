@@ -1,3 +1,5 @@
+import { readBoundedBytes } from './bounded-body';
+
 export class SetupProviderError extends Error {
     constructor(public readonly code: string, public readonly status: number, public readonly uncertain = false, cause?: unknown) {
         super(code, { cause });
@@ -14,24 +16,8 @@ type Envelope<T> = { success?: boolean; result?: T; errors?: { code?: number }[]
 
 async function readBoundedJson(response: Response): Promise<unknown> {
     if (!response.body) throw new SetupProviderError('CLOUDFLARE_INVALID_RESPONSE', 502, true);
-    const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    try {
-        while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            size += value.byteLength;
-            if (size > 1_048_576) {
-                await reader.cancel();
-                throw new SetupProviderError('CLOUDFLARE_RESPONSE_TOO_LARGE', 502, true);
-            }
-            chunks.push(value);
-        }
-    } finally { reader.releaseLock(); }
-    const bytes = new Uint8Array(size);
-    let offset = 0;
-    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+    const bytes = await readBoundedBytes(response.body, 1_048_576);
+    if (!bytes) throw new SetupProviderError('CLOUDFLARE_RESPONSE_TOO_LARGE', 502, true);
     return JSON.parse(new TextDecoder().decode(bytes));
 }
 

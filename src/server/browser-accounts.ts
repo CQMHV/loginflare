@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { verifyOAuthQueryParams } from '@better-auth/oauth-provider';
 import type { Env } from './config';
 import { createAuth } from './auth';
+import { readBoundedBytes } from './bounded-body';
 import { databaseRateLimit } from './rate-limit';
 import { locales, localizedPath } from '../shared/locales';
 
@@ -356,16 +357,9 @@ export async function browserRequest(request: Request, env: Env, next: (request:
         let authenticationInput: Record<string, unknown> = {};
         if (request.method === 'POST' && (authenticationPaths.has(url.pathname) || connectorTest)) {
             if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) return Response.json({ code: 'INVALID_INPUT' }, { status: 400 });
-            const reader = request.body?.getReader(), chunks: Uint8Array[] = [];
-            let length = 0;
-            if (reader) while (true) {
-                const { done, value } = await reader.read(); if (done) break;
-                length += value.byteLength;
-                if (length > 16_384) { await reader.cancel(); return Response.json({ code: 'PAYLOAD_TOO_LARGE' }, { status: 413 }); }
-                chunks.push(value);
-            }
-            const bytes = new Uint8Array(length); let offset = 0;
-            for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+            if (!request.body) return Response.json({ code: 'INVALID_INPUT' }, { status: 400 });
+            const bytes = await readBoundedBytes(request.body, 16_384);
+            if (!bytes) return Response.json({ code: 'PAYLOAD_TOO_LARGE' }, { status: 413 });
             let parsed: unknown;
             try { parsed = JSON.parse(new TextDecoder().decode(bytes)); } catch { return Response.json({ code: 'INVALID_INPUT' }, { status: 400 }); }
             if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return Response.json({ code: 'INVALID_INPUT' }, { status: 400 });

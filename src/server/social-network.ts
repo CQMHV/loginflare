@@ -1,5 +1,6 @@
 import { isIP } from 'node:net';
 import { resolve4, resolve6 } from 'node:dns/promises';
+import { readBoundedBytes } from './bounded-body';
 
 export class SocialNetworkError extends Error { constructor() { super('SOCIAL_PROVIDER_UNAVAILABLE'); } }
 
@@ -37,7 +38,7 @@ export async function checkResolution(url: URL) {
 }
 
 /** Fetch only public HTTPS destinations, bound both duration and bytes, and never forward credentials across redirects. */
-export async function socialFetch(source: string, init: RequestInit = {}, limit = 262_144): Promise<{ bytes: Uint8Array; contentType: string }> {
+export async function socialFetch(source: string, init: RequestInit = {}, limit = 262_144): Promise<{ bytes: Uint8Array<ArrayBuffer>; contentType: string }> {
     let url = publicUrl(source);
     for (let redirects = 0; redirects <= 3; redirects++) {
         await checkResolution(url);
@@ -50,22 +51,9 @@ export async function socialFetch(source: string, init: RequestInit = {}, limit 
             continue;
         }
         if (!response.ok || Number(response.headers.get('content-length') ?? 0) > limit) { await response.body?.cancel(); throw new SocialNetworkError(); }
-        const reader = response.body?.getReader();
-        if (!reader) throw new SocialNetworkError();
-        const chunks: Uint8Array[] = [];
-        let length = 0;
-        try {
-            while (true) {
-                const part = await reader.read();
-                if (part.done) break;
-                length += part.value.length;
-                if (length > limit) throw new SocialNetworkError();
-                chunks.push(part.value);
-            }
-        } finally { await reader.cancel(); }
-        const bytes = new Uint8Array(length);
-        let offset = 0;
-        for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
+        if (!response.body) throw new SocialNetworkError();
+        const bytes = await readBoundedBytes(response.body, limit);
+        if (!bytes) throw new SocialNetworkError();
         return { bytes, contentType: response.headers.get('content-type') ?? '' };
     }
     throw new SocialNetworkError();

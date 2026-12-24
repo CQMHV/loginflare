@@ -3,6 +3,7 @@ import { isAPIError } from 'better-auth/api';
 import { z } from 'zod';
 import { validateConfig, type Env } from './config';
 import { sendInstallationMail } from './mail';
+import { readBoundedBytes } from './bounded-body';
 import { publicBranding, readBranding } from './branding-settings';
 import { SetupCloudflare, SetupProviderError, type SetupDnsRecord, type SetupTarget } from './setup-cloudflare';
 
@@ -264,20 +265,11 @@ async function removeBootstrapSecrets(db: D1Database, api: SetupCloudflare, depl
 
 async function readBody(request: Request) {
     if (request.headers.get('Content-Type')?.split(';')[0]?.trim() !== 'application/json' || !request.body) throw new SetupError('INVALID_INPUT', 400);
-    const reader = request.body.getReader();
-    const decoder = new TextDecoder();
-    let length = 0, body = '';
     try {
-        while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            length += value.byteLength;
-            if (length > 4096) { await reader.cancel(); throw new SetupError('INVALID_INPUT', 400); }
-            body += decoder.decode(value, { stream: true });
-        }
-        return JSON.parse(body + decoder.decode()) as unknown;
+        const bytes = await readBoundedBytes(request.body, 4096);
+        if (!bytes) throw new SetupError('INVALID_INPUT', 400);
+        return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
     } catch { throw new SetupError('INVALID_INPUT', 400); }
-    finally { reader.releaseLock(); }
 }
 
 async function invite(env: Env, row: Installation, locale: z.infer<typeof localeSchema>) {

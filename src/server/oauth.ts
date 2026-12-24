@@ -133,7 +133,7 @@ oauth.all('*', async (c) => {
             if (path === '/oauth2/continue' && jsonBody.selected !== true) return c.json({ code: 'INVALID_INPUT' }, 400);
         } else {
             if (mediaType !== 'application/x-www-form-urlencoded') return c.json({ error: 'invalid_request' }, 400);
-            form = new URLSearchParams(await c.req.raw.clone().text());
+            form = new URLSearchParams(new TextDecoder().decode(await c.req.raw.clone().arrayBuffer()));
             if (form.getAll('resource').length > 1 || form.has('claims')) return c.json({ error: 'invalid_request' }, 400);
             if (path === '/oauth2/token' && form.get('grant_type') === 'client_credentials'
                 && (!form.get('resource') || form.get('resource') === `${c.env.AUTH_URL}/api/auth/oauth2/userinfo`)) return c.json({ error: 'invalid_target' }, 400);

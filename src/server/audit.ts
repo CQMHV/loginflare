@@ -9,6 +9,7 @@ import { createAuth } from './auth';
 import { databaseRateLimit } from './rate-limit';
 import { PaginationError, pageBoundary, pageResult, readPageInput } from './pagination';
 import { browserAccounts } from './browser-accounts';
+import { readBoundedBytes } from './bounded-body';
 import type { MachinePrincipal } from './machine-policy';
 
 export const auditRetention = 90 * 24 * 60 * 60_000;
@@ -87,16 +88,8 @@ export const auditLogs = createAuditLogs();
 
 async function responseBody(response: Response): Promise<Record<string, unknown> | null> {
     if (!response.headers.get('content-type')?.includes('application/json') || !response.body) return null;
-    const reader = response.clone().body!.getReader();
-    const chunks: Uint8Array[] = []; let length = 0;
-    while (true) {
-        const { value, done } = await reader.read(); if (done) break;
-        length += value.byteLength;
-        if (length > 16_384) { void reader.cancel(); return null; }
-        chunks.push(value);
-    }
-    const bytes = new Uint8Array(length); let offset = 0;
-    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+    const bytes = await readBoundedBytes(response.clone().body!, 16_384, 'clone');
+    if (!bytes) return null;
     try {
         const value: unknown = JSON.parse(new TextDecoder().decode(bytes));
         return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
