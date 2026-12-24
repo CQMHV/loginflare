@@ -2,8 +2,9 @@ import { env } from 'cloudflare:workers';
 import { applyD1Migrations, createExecutionContext, reset, waitOnExecutionContext } from 'cloudflare:test';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import app from '../src/server/index';
+import { browserRequest } from '../src/server/browser-accounts';
 import { requestSource } from '../src/server/request-budget';
-import { harness, origin } from './helpers';
+import { cookies, harness, origin } from './helpers';
 import { observeSql } from './observe-sql';
 
 beforeEach(async () => { await applyD1Migrations(env.DB, env.TEST_MIGRATIONS); vi.stubGlobal('fetch', async () => Response.json({ success: true })); });
@@ -61,6 +62,20 @@ it('uses the first session page itself to determine whether another session exis
     expect(meter.queries.some((sql) => /SELECT 1 FROM "session" WHERE "userId"/i.test(sql))).toBe(false);
 });
 
+it('checks only the current browser bindings when clearing unproven account slots on sign-in', async () => {
+    const client = harness();
+    await client.verify();
+    const meter = observeSql(env.DB);
+    client.bindings.DB = meter.database;
+    await client.signin();
+    const cleanup = meter.queries.find((sql) => sql.startsWith('UPDATE "browserAccount"') && sql.includes('"lastUsedAt" < ?'))!;
+    const plan = await env.DB.prepare('EXPLAIN QUERY PLAN ' + cleanup).bind('browser', new Date().toISOString(), '[]').all<{ detail: string }>();
+    const steps = plan.results.map(({ detail }) => detail);
+    expect(steps).toContainEqual(expect.stringMatching(/SEARCH browserAccount USING INDEX \S+ \(browserHash=\?\)/));
+    expect(steps).toContainEqual(expect.stringMatching(/SEARCH s USING INDEX \S+ \(id=\?\)/));
+    expect(steps.some((step) => /^SCAN (session|s)\b/.test(step))).toBe(false);
+});
+
 it('reuses the account registry snapshot and avoids delivery scans for login-flow bookkeeping', async () => {
     const client = harness(); await client.verify(); const cookie = await client.signin();
     const meter = observeSql(env.DB); client.bindings.DB = meter.database;
@@ -69,8 +84,54 @@ it('reuses the account registry snapshot and avoids delivery scans for login-flo
     expect(meter.queries.filter((sql) => /FROM "browserAccount" a/.test(sql))).toHaveLength(1);
     meter.queries.length = 0;
     expect((await client.request('/api/browser/auth-flows', { cookie, body: { kind: 'login', locale: 'en-US' } })).status).toBe(200);
+    expect(meter.queries.some((sql) => /FROM "browserAccount" a/.test(sql))).toBe(false);
+    expect(meter.queries.filter((sql) => /FROM "browserAuthFlow"/.test(sql))).toHaveLength(1);
     expect(meter.queries.filter((sql) => /webhookDelivery|maintenanceCursor/.test(sql))).toHaveLength(0);
     meter.queries.length = 0;
     expect((await client.request('/api/auth/update-user', { cookie, body: { name: 'Updated fixture' } })).status).toBe(200);
     expect(meter.queries.some((sql) => /webhookDelivery/.test(sql))).toBe(true);
+});
+
+it('uses the accounts selected for revocation to clear the matching cookies', async () => {
+    const client = harness(); await client.verify(); const cookie = await client.signin();
+    const meter = observeSql(env.DB); client.bindings.DB = meter.database;
+    const response = await client.request('/api/browser/accounts/sign-out-all', { cookie, body: {} });
+    expect(response.status).toBe(200);
+    expect(response.headers.getSetCookie().some((value) => value.startsWith('better-auth.session_token_multi-') && value.includes('Max-Age=0'))).toBe(true);
+    // One independent audit actor lookup and one revocation lookup.
+    expect(meter.queries.filter((sql) => /FROM "browserAccount" a/.test(sql))).toHaveLength(2);
+});
+
+it.each([
+    ['/api/auth/social/flow', 'social_flow'],
+    ['/api/auth/two-factor/verify-totp', 'two_factor'],
+])('resolves only a single live flow in the same browser for %s', async (path, name) => {
+    const client = harness();
+    const begin = async (cookie?: string) => {
+        const response = await client.request('/api/browser/auth-flows', { cookie, body: { kind: 'login', locale: 'en-US' } });
+        expect(response.status).toBe(200);
+        return { id: (await response.json<{ flowId: string }>()).flowId, cookie: cookies(response) };
+    };
+    const first = await begin(), second = await begin(first.cookie), otherBrowser = await begin();
+    const meter = observeSql(env.DB);
+    client.bindings.DB = meter.database;
+    const cookie = [first.cookie, ...[first.id, second.id, otherBrowser.id, crypto.randomUUID()]
+        .map((id) => `better-auth.${name}_flow-${id}=fixture`)].join('; ');
+    async function selected(explicitId?: string) {
+        meter.queries.length = 0;
+        const headers = new Headers({ cookie });
+        if (explicitId) headers.set('X-Loginflare-Flow', explicitId);
+        const response = await browserRequest(new Request(origin + path, { headers }), client.bindings,
+            async (request) => Response.json(request.headers.get('X-Loginflare-Flow')));
+        return response.json();
+    }
+    const flowReads = () => meter.queries.filter((sql) => sql.includes('FROM "browserAuthFlow"')).length;
+    expect(await selected()).toBeNull();
+    expect(flowReads()).toBe(1);
+    expect(await selected(first.id)).toBe(first.id);
+    const explicitReads = flowReads();
+    await env.DB.prepare('UPDATE "browserAuthFlow" SET "expiresAt" = 0 WHERE "id" = ?').bind(second.id).run();
+    expect(await selected()).toBe(first.id);
+    // Both paths revalidate the selection at the session boundary.
+    expect(flowReads()).toBe(explicitReads);
 });

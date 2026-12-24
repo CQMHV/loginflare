@@ -29,7 +29,7 @@ async function validAccountSelection(env: Env, headers: Headers, query: string, 
     const flow = await readBrowserFlow(env, headers);
     if (!flow) return !required && (await browserAccounts(env, headers)).filter((account) => account.status === 'active').length <= 1;
     if (!flow.oauthQuery || !flow.accountId || flow.accountId !== headers.get('X-Loginflare-Account')) return false;
-    return browserOAuthQueryMatches(env, headers, query);
+    return browserOAuthQueryMatches(env, headers, flow, query);
 }
 
 async function claimAuthorization(env: Env, headers: Headers): Promise<string | null> {

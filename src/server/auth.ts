@@ -21,6 +21,8 @@ import { accountDeletion } from './account-deletion';
 import { accountPasskeys } from './passkeys';
 import { classifyAuthFailure, type AuthRequestState } from './auth-errors';
 
+export type AuthFactory = typeof createAuth;
+
 export function createAuth(env: Env, delivery: AuthRequestState = { failed: false }, schedule?: (task: Promise<unknown>) => void, selected?: LoadedConnection, management?: ApplicationManagement, businessScopes: string[] = [], brandName: string = defaultBranding.name) {
     validateConfig(env);
     const policy = createOAuthPolicy(env);

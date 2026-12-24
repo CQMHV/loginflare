@@ -402,8 +402,12 @@ it('signs out one or all browser accounts without revoking a separate device', a
     const first = await device.login('first@example.test');
     const second = await device.login('second@example.test', first.id);
     const independent = await otherDevice.login('first@example.test');
+    const firstFlow = await device.begin('add', undefined, first.id);
+    const secondFlow = await device.begin('add', undefined, second.id);
     const response = await device.request(`/api/browser/accounts/${first.id}/sign-out`, { body: {} });
     expect(response.status).toBe(200);
+    expect((await device.request(`/api/browser/auth-flows/${firstFlow}`)).status).toBe(401);
+    expect((await device.request(`/api/browser/auth-flows/${secondFlow}`)).status).toBe(200);
     expect((await device.accounts()).accounts.find((entry) => entry.id === first.id)?.status).toBe('signed-out');
     expect((await device.identity(second.id)).user.id).toBe(second.user.id);
     expect((await otherDevice.identity(independent.id)).user.id).toBe(first.user.id);

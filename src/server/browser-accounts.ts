@@ -5,7 +5,7 @@ import type { BetterAuthPlugin } from 'better-auth';
 import { z } from 'zod';
 import { verifyOAuthQueryParams } from '@better-auth/oauth-provider';
 import type { Env } from './config';
-import { createAuth } from './auth';
+import type { AuthFactory } from './auth';
 import { readBoundedBytes } from './bounded-body';
 import { databaseRateLimit } from './rate-limit';
 import { locales, localizedPath } from '../shared/locales';
@@ -45,32 +45,42 @@ export interface BrowserFlow {
     userId: string | null; sessionId: string | null; status: 'pending' | 'authenticated' | 'selected';
     locale: 'en-US' | 'zh-CN'; oauthQuery: string; upstreamState: string | null; expiresAt: number;
 }
-interface AccountRow {
-    id: string; userId: string; sessionId: string | null; token: string | null; sessionExpiresAt: string | null;
-    name: string; email: string; image: string | null; role: string | null; banned: number | null; emailVerified: number; lastUsedAt: string; expiresAt: number; rememberMe: number;
+interface BrowserSession {
+    id: string; sessionId: string | null; token: string | null; sessionExpiresAt: string | null; rememberMe: number;
+}
+interface AccountRow extends BrowserSession {
+    userId: string; name: string; email: string; image: string | null; role: string | null; banned: number | null; emailVerified: number; lastUsedAt: string; expiresAt: number;
 }
 export interface BrowserAccountSummary {
     id: string; user: { id: string; name: string; email: string; image: string | null; role: string | null };
     status: 'active' | 'signed-out'; lastUsedAt: string;
 }
-async function accountRows(env: Env, headers: Headers): Promise<AccountRow[]> {
-    const hash = await browserHash(env, headers);
-    if (!hash) return [];
-    return (await env.DB.prepare(`SELECT a."id", a."userId", a."sessionId", a."lastUsedAt", a."expiresAt", a."rememberMe", u."name", u."email", u."image", u."role", u."banned", u."emailVerified",
-        s."token", s."expiresAt" AS "sessionExpiresAt" FROM "browserAccount" a JOIN "user" u ON u."id" = a."userId"
+function registryQuery(env: Env, hash: string, details: boolean) {
+    const fields = details ? ', a."userId", a."lastUsedAt", a."expiresAt", u."name", u."email", u."image", u."role", u."banned", u."emailVerified"' : '';
+    return env.DB.prepare(`SELECT a."id", a."sessionId", a."rememberMe", s."token", s."expiresAt" AS "sessionExpiresAt"${fields}
+        FROM "browserAccount" a JOIN "user" u ON u."id" = a."userId"
         LEFT JOIN "session" s ON s."id" = a."sessionId" WHERE a."browserHash" = ? AND (a."expiresAt" > ? OR s."expiresAt" > ?)
-        ORDER BY a."lastUsedAt" DESC, a."id" LIMIT 10`).bind(hash, Date.now(), new Date().toISOString()).all<AccountRow>()).results;
+        ORDER BY a."lastUsedAt" DESC, a."id" LIMIT 10`).bind(hash, Date.now(), new Date().toISOString());
 }
-async function activeRows(env: Env, headers: Headers, includeUnavailable = false, rows?: AccountRow[]) {
-    const cookies = await parseSigned(headers.get('cookie') ?? '', env.BETTER_AUTH_SECRET);
-    const sessionName = names(env).session;
-    return (rows ?? await accountRows(env, headers)).filter((row) => row.token && (includeUnavailable || (!row.banned && row.emailVerified))
-        && row.sessionExpiresAt! > new Date().toISOString()
-        && cookies[`${sessionName}_multi-${row.token.toLowerCase()}`] === row.token);
+async function rowsByHash(env: Env, hash: string) {
+    return (await registryQuery(env, hash, true).all<AccountRow>()).results;
+}
+async function signedSessions<T extends BrowserSession>(env: Env, headers: Headers, load: (env: Env, hash: string) => Promise<T[]>) {
+    const signed = await parseSigned(headers.get('cookie') ?? '', env.BETTER_AUTH_SECRET);
+    const { browser, session } = names(env);
+    const browserId = signed[browser];
+    const rows = typeof browserId === 'string' ? await load(env, await digest(browserId)) : [];
+    const now = new Date().toISOString();
+    const active = rows.filter((row) => row.token && row.sessionExpiresAt! > now && signed[`${session}_multi-${row.token.toLowerCase()}`] === row.token);
+    return { rows, active, signed };
+}
+async function accountSnapshot(env: Env, headers: Headers) {
+    const { rows, active } = await signedSessions(env, headers, rowsByHash);
+    return { rows, active: active.filter((row) => !row.banned && row.emailVerified) };
 }
 export async function browserAccounts(env: Env, headers: Headers): Promise<BrowserAccountSummary[]> {
-    const rows = await accountRows(env, headers);
-    const active = new Set((await activeRows(env, headers, false, rows)).map((row) => row.id));
+    const { rows, active: activeRows } = await accountSnapshot(env, headers);
+    const active = new Set(activeRows.map((row) => row.id));
     return rows.filter((row) => row.expiresAt > Date.now() || active.has(row.id)).map((row) => ({ id: row.id,
         user: { id: row.userId, name: row.name, email: row.email, image: row.image, role: row.role },
         status: active.has(row.id) ? 'active' : 'signed-out', lastUsedAt: row.lastUsedAt }));
@@ -83,9 +93,22 @@ export async function readBrowserFlow(env: Env, headers: Headers): Promise<Brows
     return env.DB.prepare('SELECT * FROM "browserAuthFlow" WHERE "id" = ? AND "browserHash" = ? AND "expiresAt" > ?')
         .bind(id, hash, Date.now()).first<BrowserFlow>();
 }
+async function inferBrowserFlow(env: Env, headers: Headers, prefix: string): Promise<BrowserFlow | null> {
+    const ids = Object.keys(parse(headers.get('cookie') ?? ''))
+        .filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length))
+        .filter((id) => uuid.safeParse(id).success);
+    if (!ids.length) return null;
+    const hash = await browserHash(env, headers);
+    if (!hash) return null;
+    // A second live match is enough to rule out implicit selection.
+    const { results } = await env.DB.prepare(`SELECT * FROM "browserAuthFlow"
+        WHERE "id" IN (SELECT value FROM json_each(?)) AND "browserHash" = ? AND "expiresAt" > ? LIMIT 2`)
+        .bind(JSON.stringify(ids), hash, Date.now()).all<BrowserFlow>();
+    return results.length === 1 ? results[0]! : null;
+}
 export async function bindBrowserFlowAccount(env: Env, headers: Headers, accountId: string) {
     const flow = await readBrowserFlow(env, headers);
-    const row = (await activeRows(env, headers)).find((item) => item.id === accountId);
+    const row = (await accountSnapshot(env, headers)).active.find((item) => item.id === accountId);
     if (!flow || !row || (flow.accountId && flow.accountId !== accountId)) throw new APIError('UNAUTHORIZED', { code: 'BROWSER_ACCOUNT_UNAVAILABLE' });
     await env.DB.prepare(`UPDATE "browserAuthFlow" SET "accountId" = ?, "userId" = ?, "sessionId" = ?, "status" = 'selected'
         WHERE "id" = ? AND "browserHash" = ? AND "expiresAt" > ?`).bind(row.id, row.userId, row.sessionId, flow.id, flow.browserHash, Date.now()).run();
@@ -98,9 +121,11 @@ export async function resolveBrowserRequest(request: Request, env: Env): Promise
     const cookieNames = names(env);
     const flow = await readBrowserFlow(env, headers);
     if (headers.has(flowHeader) && !flow) throw new APIError('UNAUTHORIZED', { code: 'BROWSER_FLOW_EXPIRED' });
-    const rows = await activeRows(env, headers, true);
+    // Resolving the cookie view needs session bindings only. The downstream
+    // endpoint checks the current user and permissions with its native session.
+    const { active: rows, signed } = await signedSessions(env, headers, async (env, hash) =>
+        (await registryQuery(env, hash, false).all<BrowserSession>()).results);
     const validTokens = new Set(rows.map((item) => item.token));
-    const signed = await parseSigned(headers.get('cookie') ?? '', env.BETTER_AUTH_SECRET);
     for (const name of Object.keys(cookies)) if (name.startsWith(`${cookieNames.session}_multi-`) && !validTokens.has(typeof signed[name] === 'string' ? signed[name] : null)) delete cookies[name];
     const selected = headers.get(accountHeader);
     if (flow?.status !== 'pending' && flow?.accountId && selected && flow.accountId !== selected) throw new APIError('UNAUTHORIZED', { code: 'BROWSER_ACCOUNT_UNAVAILABLE' });
@@ -192,7 +217,8 @@ async function registerSession(env: Env, hash: string, userId: string, sessionId
         env.DB.prepare(`UPDATE "browserAccount" SET "slot" = NULL, "sessionId" = NULL WHERE "browserHash" = ?
             AND ("sessionId" IS NULL OR NOT EXISTS (SELECT 1 FROM "session" s WHERE s."id" = "browserAccount"."sessionId" AND s."expiresAt" > ?))`).bind(hash, now),
         ...(flow ? [env.DB.prepare(`UPDATE "browserAccount" SET "slot" = NULL, "sessionId" = NULL WHERE "browserHash" = ? AND "lastUsedAt" < ?
-            AND "sessionId" IN (SELECT "id" FROM "session" WHERE "token" NOT IN (SELECT value FROM json_each(?)))`)
+            AND EXISTS (SELECT 1 FROM "session" s WHERE s."id" = "browserAccount"."sessionId"
+                AND s."token" NOT IN (SELECT value FROM json_each(?)))`)
             .bind(hash, new Date(flow.expiresAt - lifetime).toISOString(), JSON.stringify(provenTokens))] : []),
         env.DB.prepare(`DELETE FROM "browserAccount" WHERE "id" IN (SELECT a."id" FROM "browserAccount" a WHERE a."browserHash" = ? AND a."slot" IS NULL AND a."userId" <> ?
             ORDER BY a."lastUsedAt" DESC, a."id" LIMIT -1 OFFSET max(0, 9 - (SELECT COUNT(*) FROM "browserAccount" WHERE "browserHash" = ? AND "slot" IS NOT NULL AND "userId" <> ?)))`).bind(hash, userId, hash, userId),
@@ -215,133 +241,136 @@ async function registerSession(env: Env, hash: string, userId: string, sessionId
     }
 }
 
-export const browserRoutes = new Hono<{ Bindings: Env }>();
-browserRoutes.use('*', async (c, next) => {
-    if (c.req.method !== 'GET' && c.req.header('origin') !== c.env.AUTH_URL) return c.json({ code: 'INVALID_ORIGIN' }, 403);
-    const quota = await databaseRateLimit(c.env.DB).consume(`browser:${c.req.header('cf-connecting-ip') ?? 'unknown'}`, { window: 60, max: 100 });
-    if (!quota.allowed) return c.json({ code: 'TOO_MANY_REQUESTS' }, 429);
-    await next();
-});
-async function jsonBody(request: Request) {
-    if (!request.headers.get('content-type')?.startsWith('application/json')) throw new APIError('BAD_REQUEST', { code: 'INVALID_INPUT' });
-    return request.clone().json().catch(() => { throw new APIError('BAD_REQUEST', { code: 'INVALID_INPUT' }); });
-}
-browserRoutes.get('/accounts', async (c) => c.json({ accounts: await browserAccounts(c.env, c.req.raw.headers), maximumAccounts: maximumBrowserAccounts }));
-browserRoutes.post('/accounts/select', async (c) => {
-    const body = z.object({ accountId: uuid, oauth_query: z.string().optional() }).strict().safeParse(await jsonBody(c.req.raw));
-    if (!body.success) return c.json({ code: 'INVALID_INPUT' }, 400);
-    const row = (await activeRows(c.env, c.req.raw.headers)).find((item) => item.id === body.data.accountId);
-    if (!row) return c.json({ code: 'BROWSER_ACCOUNT_UNAVAILABLE' }, 401);
-    const headers = new Headers(c.req.raw.headers); headers.set(accountHeader, row.id);
-    const flow = await readBrowserFlow(c.env, headers);
-    if (flow?.kind === 'oauth') await bindBrowserFlowAccount(c.env, headers, row.id);
-    else {
-        if (flow) {
-            await c.env.DB.prepare('DELETE FROM "browserAuthFlow" WHERE "id" = ? AND "browserHash" = ?').bind(flow.id, flow.browserHash).run();
-            for (const name of transientNames) c.header('Set-Cookie', serialize(`${names(c.env).native}${name}_flow-${flow.id}`, '', { ...attributes(c.env), maxAge: 0 }), { append: true });
+export function createBrowserRoutes(createAuth: AuthFactory) {
+    const browserRoutes = new Hono<{ Bindings: Env }>();
+    browserRoutes.use('*', async (c, next) => {
+        if (c.req.method !== 'GET' && c.req.header('origin') !== c.env.AUTH_URL) return c.json({ code: 'INVALID_ORIGIN' }, 403);
+        const quota = await databaseRateLimit(c.env.DB).consume(`browser:${c.req.header('cf-connecting-ip') ?? 'unknown'}`, { window: 60, max: 100 });
+        if (!quota.allowed) return c.json({ code: 'TOO_MANY_REQUESTS' }, 429);
+        await next();
+    });
+    async function jsonBody(request: Request) {
+        if (!request.headers.get('content-type')?.startsWith('application/json')) throw new APIError('BAD_REQUEST', { code: 'INVALID_INPUT' });
+        return request.clone().json().catch(() => { throw new APIError('BAD_REQUEST', { code: 'INVALID_INPUT' }); });
+    }
+    browserRoutes.get('/accounts', async (c) => c.json({ accounts: await browserAccounts(c.env, c.req.raw.headers), maximumAccounts: maximumBrowserAccounts }));
+    browserRoutes.post('/accounts/select', async (c) => {
+        const body = z.object({ accountId: uuid, oauth_query: z.string().optional() }).strict().safeParse(await jsonBody(c.req.raw));
+        if (!body.success) return c.json({ code: 'INVALID_INPUT' }, 400);
+        const row = (await accountSnapshot(c.env, c.req.raw.headers)).active.find((item) => item.id === body.data.accountId);
+        if (!row) return c.json({ code: 'BROWSER_ACCOUNT_UNAVAILABLE' }, 401);
+        const headers = new Headers(c.req.raw.headers); headers.set(accountHeader, row.id);
+        const flow = await readBrowserFlow(c.env, headers);
+        if (flow?.kind === 'oauth') await bindBrowserFlowAccount(c.env, headers, row.id);
+        else {
+            if (flow) {
+                await c.env.DB.prepare('DELETE FROM "browserAuthFlow" WHERE "id" = ? AND "browserHash" = ?').bind(flow.id, flow.browserHash).run();
+                for (const name of transientNames) c.header('Set-Cookie', serialize(`${names(c.env).native}${name}_flow-${flow.id}`, '', { ...attributes(c.env), maxAge: 0 }), { append: true });
+            }
+            headers.delete(flowHeader);
         }
-        headers.delete(flowHeader);
+        const resolved = await resolveBrowserRequest(new Request(c.req.raw, { headers }), c.env);
+        const identity = await createAuth(c.env).api.getSession({ headers: resolved.headers });
+        if (!identity) return c.json({ code: 'BROWSER_ACCOUNT_UNAVAILABLE' }, 401);
+        await c.env.DB.prepare('UPDATE "browserAccount" SET "lastUsedAt" = ?, "expiresAt" = ? WHERE "id" = ?').bind(new Date().toISOString(), Date.now() + rememberedLifetime, row.id).run();
+        return c.json({ identity: { ...identity, browserAccountId: row.id }, accountId: row.id });
+    });
+    async function revokeBrowserAccounts(env: Env, headers: Headers, accountId?: string): Promise<AccountRow[]> {
+        const hash = await browserHash(env, headers);
+        if (!hash) return [];
+        const rows = (await rowsByHash(env, hash)).filter((row) => accountId === undefined || row.id === accountId);
+        if (accountId !== undefined && !rows.length) return [];
+        await env.DB.prepare(`DELETE FROM "browserAuthFlow" WHERE "browserHash" = ? ${accountId ? 'AND ("accountId" = ? OR "originSessionId" = ?)' : ''}`)
+            .bind(hash, ...(accountId ? [accountId, rows[0]!.sessionId ?? ''] : [])).run();
+        const cookieNames = names(env);
+        const browserCookie = encodeURIComponent(parse(headers.get('cookie') ?? '')[cookieNames.browser] ?? '');
+        const auth = createAuth(env);
+        for (const row of rows) {
+            if (!row.token) continue;
+            // Native deletion hooks revoke online access and preserve the existing
+            // offline-consent policy. Only this account's cookies reach signOut.
+            const cookie = await serializeSigned(cookieNames.session, row.token, env.BETTER_AUTH_SECRET, attributes(env));
+            const scopedHeaders = new Headers({ origin: env.AUTH_URL, cookie: `${cookieNames.browser}=${browserCookie}; ${cookie.split(';', 1)[0]}` });
+            const requestId = headers.get('X-Loginflare-Request-ID');
+            if (requestId) scopedHeaders.set('X-Loginflare-Request-ID', requestId);
+            await auth.api.signOut({ headers: scopedHeaders });
+        }
+        await env.DB.prepare(`UPDATE "browserAccount" SET "sessionId" = NULL, "slot" = NULL WHERE "browserHash" = ? ${accountId ? 'AND "id" = ?' : ''}`).bind(hash, ...(accountId ? [accountId] : [])).run();
+        return rows;
     }
-    const resolved = await resolveBrowserRequest(new Request(c.req.raw, { headers }), c.env);
-    const identity = await createAuth(c.env).api.getSession({ headers: resolved.headers });
-    if (!identity) return c.json({ code: 'BROWSER_ACCOUNT_UNAVAILABLE' }, 401);
-    await c.env.DB.prepare('UPDATE "browserAccount" SET "lastUsedAt" = ?, "expiresAt" = ? WHERE "id" = ?').bind(new Date().toISOString(), Date.now() + rememberedLifetime, row.id).run();
-    return c.json({ identity: { ...identity, browserAccountId: row.id }, accountId: row.id });
-});
-async function revokeBrowserAccounts(env: Env, headers: Headers, accountId?: string) {
-    const hash = await browserHash(env, headers);
-    if (!hash) return;
-    const rows = (await accountRows(env, headers)).filter((row) => !accountId || row.id === accountId);
-    await env.DB.batch([
-        env.DB.prepare(`DELETE FROM "browserAuthFlow" WHERE "browserHash" = ? ${accountId ? 'AND ("accountId" = ? OR "originSessionId" = ?)' : ''}`)
-            .bind(hash, ...(accountId ? [accountId, rows[0]?.sessionId ?? ''] : [])),
-    ]);
-    const auth = createAuth(env), cookieNames = names(env);
-    for (const row of rows) {
-        if (!row.token) continue;
-        // Native deletion hooks revoke online access and preserve the existing
-        // offline-consent policy. Only this account's cookies reach signOut.
-        const cookie = await serializeSigned(cookieNames.session, row.token, env.BETTER_AUTH_SECRET, attributes(env));
-        const scopedHeaders = new Headers({ origin: env.AUTH_URL, cookie: `${names(env).browser}=${encodeURIComponent(parse(headers.get('cookie') ?? '')[names(env).browser] ?? '')}; ${cookie.split(';', 1)[0]}` });
-        const requestId = headers.get('X-Loginflare-Request-ID');
-        if (requestId) scopedHeaders.set('X-Loginflare-Request-ID', requestId);
-        await auth.api.signOut({ headers: scopedHeaders });
+    async function signOutBrowserAccount(env: Env, headers: Headers) {
+        const accountId = headers.get(accountHeader);
+        if (!accountId) return null;
+        const [row] = await revokeBrowserAccounts(env, headers, accountId);
+        if (!row) throw new APIError('UNAUTHORIZED', { code: 'BROWSER_ACCOUNT_UNAVAILABLE' });
+        const response = Response.json({ success: true });
+        if (row.token) response.headers.append('Set-Cookie', serialize(`${names(env).session}_multi-${row.token.toLowerCase()}`, '', { ...attributes(env), maxAge: 0 }));
+        response.headers.append('Set-Cookie', serialize(names(env).session, '', { ...attributes(env), maxAge: 0 }));
+        return response;
     }
-    await env.DB.prepare(`UPDATE "browserAccount" SET "sessionId" = NULL, "slot" = NULL WHERE "browserHash" = ? ${accountId ? 'AND "id" = ?' : ''}`).bind(hash, ...(accountId ? [accountId] : [])).run();
+    browserRoutes.post('/accounts/:id/sign-out', async (c) => {
+        const [row] = await revokeBrowserAccounts(c.env, c.req.raw.headers, c.req.param('id'));
+        if (!row) return c.json({ code: 'BROWSER_ACCOUNT_UNAVAILABLE' }, 401);
+        if (row.token) c.header('Set-Cookie', serialize(`${names(c.env).session}_multi-${row.token.toLowerCase()}`, '', { ...attributes(c.env), maxAge: 0 }), { append: true });
+        return c.json({ status: true });
+    });
+    browserRoutes.post('/accounts/sign-out-all', async (c) => {
+        const rows = await revokeBrowserAccounts(c.env, c.req.raw.headers);
+        for (const row of rows) if (row.token) c.header('Set-Cookie', serialize(`${names(c.env).session}_multi-${row.token.toLowerCase()}`, '', { ...attributes(c.env), maxAge: 0 }), { append: true });
+        c.header('Set-Cookie', serialize(names(c.env).session, '', { ...attributes(c.env), maxAge: 0 }), { append: true });
+        return c.json({ status: true });
+    });
+    browserRoutes.delete('/accounts/:id', async (c) => {
+        const hash = await browserHash(c.env, c.req.raw.headers);
+        if (!hash) return c.json({ code: 'BROWSER_ACCOUNT_UNAVAILABLE' }, 401);
+        if ((await accountSnapshot(c.env, c.req.raw.headers)).active.some((row) => row.id === c.req.param('id'))) return c.json({ code: 'BROWSER_ACCOUNT_STILL_ACTIVE' }, 409);
+        await c.env.DB.prepare('DELETE FROM "browserAccount" WHERE "id" = ? AND "browserHash" = ?').bind(c.req.param('id'), hash).run();
+        return c.json({ status: true });
+    });
+    browserRoutes.post('/auth-flows', async (c) => {
+        const body = z.object({ kind: z.enum(['login', 'add', 'reauth', 'oauth']), accountId: uuid.optional(), locale: z.enum(locales), oauth_query: z.string().max(12000).optional() }).strict()
+            .refine((value) => value.kind !== 'reauth' || !!value.accountId)
+            .refine((value) => value.kind !== 'oauth' || !!value.oauth_query).safeParse(await jsonBody(c.req.raw));
+        if (!body.success) return c.json({ code: 'INVALID_INPUT' }, 400);
+        let headers = c.req.raw.headers, hash = await browserHash(c.env, headers);
+        if (!hash) {
+            const cookie = await serializeSigned(names(c.env).browser, crypto.randomUUID() + crypto.randomUUID(), c.env.BETTER_AUTH_SECRET, { ...attributes(c.env), maxAge: rememberedLifetime / 1000 });
+            c.header('Set-Cookie', cookie, { append: true });
+            headers = new Headers(headers); replaceRequestCookie(headers, cookie);
+            hash = await browserHash(c.env, headers);
+        }
+        const { kind, accountId, locale, oauth_query: oauthQuery = '' } = body.data;
+        if (oauthQuery && !await verifyOAuthQueryParams(oauthQuery, (await createAuth(c.env).$context).secret)) return c.json({ code: 'INVALID_OAUTH_QUERY' }, 400);
+        // Signing out the originating session must also cancel flows without a target account.
+        const currentAccountId = headers.get(accountHeader);
+        const accounts = accountId || currentAccountId ? await accountSnapshot(c.env, headers) : undefined;
+        const target = accounts?.rows.find((row) => row.id === accountId);
+        if (accountId && !target) return c.json({ code: 'BROWSER_ACCOUNT_UNAVAILABLE' }, 401);
+        const origin = accounts?.active.find((row) => row.id === currentAccountId);
+        // Check the pending-flow limit in the insert, including concurrent attempts.
+        const id = crypto.randomUUID();
+        const created = await c.env.DB.prepare(`INSERT INTO "browserAuthFlow" ("id", "browserHash", "kind", "accountId", "targetUserId", "originSessionId", "locale", "oauthQuery", "expiresAt")
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM "browserAuthFlow" WHERE "browserHash" = ? AND "status" = 'pending' AND "expiresAt" > ?) < 5 RETURNING "id"`)
+            .bind(id, hash, kind, kind === 'reauth' ? target?.id ?? null : null, kind === 'reauth' ? target?.userId ?? null : null,
+                kind === 'reauth' && origin?.userId !== target?.userId ? null : origin?.sessionId ?? null, locale, oauthQuery, Date.now() + lifetime, hash, Date.now()).first();
+        if (!created) return c.json({ code: 'TOO_MANY_REQUESTS' }, 429);
+        return c.json({ flowId: id });
+    });
+    browserRoutes.get('/auth-flows/:id', async (c) => {
+        const headers = new Headers(c.req.raw.headers); headers.set(flowHeader, c.req.param('id'));
+        const flow = await readBrowserFlow(c.env, headers);
+        return flow ? c.json({ flowId: flow.id, status: flow.status, accountId: flow.accountId }) : c.json({ code: 'BROWSER_FLOW_EXPIRED' }, 401);
+    });
+    browserRoutes.delete('/auth-flows/:id', async (c) => {
+        const hash = await browserHash(c.env, c.req.raw.headers);
+        if (!hash) return c.json({ code: 'BROWSER_FLOW_EXPIRED' }, 401);
+        const removed = await c.env.DB.prepare('DELETE FROM "browserAuthFlow" WHERE "id" = ? AND "browserHash" = ? RETURNING "id"').bind(c.req.param('id'), hash).first();
+        if (!removed) return c.json({ code: 'BROWSER_FLOW_EXPIRED' }, 401);
+        for (const name of transientNames) c.header('Set-Cookie', serialize(`${names(c.env).native}${name}_flow-${c.req.param('id')}`, '', { ...attributes(c.env), maxAge: 0 }), { append: true });
+        return c.json({ status: true });
+    });
+    return { browserRoutes, signOutBrowserAccount };
 }
-export async function signOutBrowserAccount(env: Env, headers: Headers) {
-    const accountId = headers.get(accountHeader);
-    if (!accountId) return null;
-    const row = (await accountRows(env, headers)).find((item) => item.id === accountId);
-    if (!row) throw new APIError('UNAUTHORIZED', { code: 'BROWSER_ACCOUNT_UNAVAILABLE' });
-    await revokeBrowserAccounts(env, headers, row.id);
-    const response = Response.json({ success: true });
-    if (row.token) response.headers.append('Set-Cookie', serialize(`${names(env).session}_multi-${row.token.toLowerCase()}`, '', { ...attributes(env), maxAge: 0 }));
-    response.headers.append('Set-Cookie', serialize(names(env).session, '', { ...attributes(env), maxAge: 0 }));
-    return response;
-}
-browserRoutes.post('/accounts/:id/sign-out', async (c) => {
-    const row = (await accountRows(c.env, c.req.raw.headers)).find((item) => item.id === c.req.param('id'));
-    if (!row) return c.json({ code: 'BROWSER_ACCOUNT_UNAVAILABLE' }, 401);
-    await revokeBrowserAccounts(c.env, c.req.raw.headers, row.id);
-    if (row.token) c.header('Set-Cookie', serialize(`${names(c.env).session}_multi-${row.token.toLowerCase()}`, '', { ...attributes(c.env), maxAge: 0 }), { append: true });
-    return c.json({ status: true });
-});
-browserRoutes.post('/accounts/sign-out-all', async (c) => {
-    const rows = await accountRows(c.env, c.req.raw.headers);
-    await revokeBrowserAccounts(c.env, c.req.raw.headers);
-    for (const row of rows) if (row.token) c.header('Set-Cookie', serialize(`${names(c.env).session}_multi-${row.token.toLowerCase()}`, '', { ...attributes(c.env), maxAge: 0 }), { append: true });
-    c.header('Set-Cookie', serialize(names(c.env).session, '', { ...attributes(c.env), maxAge: 0 }), { append: true });
-    return c.json({ status: true });
-});
-browserRoutes.delete('/accounts/:id', async (c) => {
-    const hash = await browserHash(c.env, c.req.raw.headers);
-    if (!hash) return c.json({ code: 'BROWSER_ACCOUNT_UNAVAILABLE' }, 401);
-    if ((await activeRows(c.env, c.req.raw.headers)).some((row) => row.id === c.req.param('id'))) return c.json({ code: 'BROWSER_ACCOUNT_STILL_ACTIVE' }, 409);
-    await c.env.DB.prepare('DELETE FROM "browserAccount" WHERE "id" = ? AND "browserHash" = ?').bind(c.req.param('id'), hash).run();
-    return c.json({ status: true });
-});
-browserRoutes.post('/auth-flows', async (c) => {
-    const body = z.object({ kind: z.enum(['login', 'add', 'reauth', 'oauth']), accountId: uuid.optional(), locale: z.enum(locales), oauth_query: z.string().max(12000).optional() }).strict()
-        .refine((value) => value.kind !== 'reauth' || !!value.accountId)
-        .refine((value) => value.kind !== 'oauth' || !!value.oauth_query).safeParse(await jsonBody(c.req.raw));
-    if (!body.success) return c.json({ code: 'INVALID_INPUT' }, 400);
-    let headers = c.req.raw.headers, hash = await browserHash(c.env, headers);
-    if (!hash) {
-        const cookie = await serializeSigned(names(c.env).browser, crypto.randomUUID() + crypto.randomUUID(), c.env.BETTER_AUTH_SECRET, { ...attributes(c.env), maxAge: rememberedLifetime / 1000 });
-        c.header('Set-Cookie', cookie, { append: true });
-        headers = new Headers(headers); replaceRequestCookie(headers, cookie);
-        hash = await browserHash(c.env, headers);
-    }
-    const { kind, accountId, locale, oauth_query: oauthQuery = '' } = body.data;
-    if (oauthQuery && !await verifyOAuthQueryParams(oauthQuery, (await createAuth(c.env).$context).secret)) return c.json({ code: 'INVALID_OAUTH_QUERY' }, 400);
-    const accounts = await accountRows(c.env, headers);
-    const target = accountId ? accounts.find((row) => row.id === accountId) : undefined;
-    if (accountId && !target) return c.json({ code: 'BROWSER_ACCOUNT_UNAVAILABLE' }, 401);
-    const origin = (await activeRows(c.env, headers)).find((row) => row.id === headers.get(accountHeader));
-    const count = await c.env.DB.prepare('SELECT COUNT(*) AS count FROM "browserAuthFlow" WHERE "browserHash" = ? AND "status" = ? AND "expiresAt" > ?').bind(hash, 'pending', Date.now()).first<number>('count');
-    if ((count ?? 0) >= 5) return c.json({ code: 'TOO_MANY_REQUESTS' }, 429);
-    const id = crypto.randomUUID();
-    const created = await c.env.DB.prepare(`INSERT INTO "browserAuthFlow" ("id", "browserHash", "kind", "accountId", "targetUserId", "originSessionId", "locale", "oauthQuery", "expiresAt")
-        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM "browserAuthFlow" WHERE "browserHash" = ? AND "status" = 'pending' AND "expiresAt" > ?) < 5 RETURNING "id"`)
-        .bind(id, hash, kind, kind === 'reauth' ? target?.id ?? null : null, kind === 'reauth' ? target?.userId ?? null : null,
-            kind === 'reauth' && origin?.userId !== target?.userId ? null : origin?.sessionId ?? null, locale, oauthQuery, Date.now() + lifetime, hash, Date.now()).first();
-    if (!created) return c.json({ code: 'TOO_MANY_REQUESTS' }, 429);
-    return c.json({ flowId: id });
-});
-browserRoutes.get('/auth-flows/:id', async (c) => {
-    const headers = new Headers(c.req.raw.headers); headers.set(flowHeader, c.req.param('id'));
-    const flow = await readBrowserFlow(c.env, headers);
-    return flow ? c.json({ flowId: flow.id, status: flow.status, accountId: flow.accountId }) : c.json({ code: 'BROWSER_FLOW_EXPIRED' }, 401);
-});
-browserRoutes.delete('/auth-flows/:id', async (c) => {
-    const hash = await browserHash(c.env, c.req.raw.headers);
-    if (!hash) return c.json({ code: 'BROWSER_FLOW_EXPIRED' }, 401);
-    const removed = await c.env.DB.prepare('DELETE FROM "browserAuthFlow" WHERE "id" = ? AND "browserHash" = ? RETURNING "id"').bind(c.req.param('id'), hash).first();
-    if (!removed) return c.json({ code: 'BROWSER_FLOW_EXPIRED' }, 401);
-    for (const name of transientNames) c.header('Set-Cookie', serialize(`${names(c.env).native}${name}_flow-${c.req.param('id')}`, '', { ...attributes(c.env), maxAge: 0 }), { append: true });
-    return c.json({ status: true });
-});
 
 /** Boundary used by every browser API, including uploads and native auth. */
 export async function browserRequest(request: Request, env: Env, next: (request: Request) => Promise<Response>): Promise<Response> {
@@ -374,24 +403,6 @@ export async function browserRequest(request: Request, env: Env, next: (request:
                 .bind(hash, url.searchParams.get('state') ?? '', Date.now()).first<{ id: string }>() : null;
             if (flow) headers.set(flowHeader, flow.id);
         }
-        if (!headers.has(flowHeader) && url.pathname.startsWith('/api/auth/two-factor/verify-')) {
-            const flowIds = Object.keys(parse(headers.get('cookie') ?? '')).flatMap((key) => key.startsWith(`${cookieNames.native}two_factor_flow-`) ? [key.slice(`${cookieNames.native}two_factor_flow-`.length)] : []);
-            const live: string[] = [];
-            for (const id of flowIds) {
-                const candidate = new Headers(headers); candidate.set(flowHeader, id);
-                if (await readBrowserFlow(env, candidate)) live.push(id);
-            }
-            if (live.length === 1) headers.set(flowHeader, live[0]!);
-        }
-        if (!headers.has(flowHeader) && url.pathname.startsWith('/api/auth/social/') && url.pathname !== '/api/auth/social/start') {
-            const flowIds = Object.keys(parse(headers.get('cookie') ?? '')).flatMap((key) => key.startsWith(`${cookieNames.native}social_flow_flow-`) ? [key.slice(`${cookieNames.native}social_flow_flow-`.length)] : []);
-            const live: string[] = [];
-            for (const id of flowIds) {
-                const candidate = new Headers(headers); candidate.set(flowHeader, id);
-                if (await readBrowserFlow(env, candidate)) live.push(id);
-            }
-            if (live.length === 1) headers.set(flowHeader, live[0]!);
-        }
         if (request.method === 'POST' && (loginPaths.has(url.pathname) || socialStart) && !headers.has(flowHeader)) {
             let hash = await browserHash(env, headers);
             if (!hash) {
@@ -400,8 +411,9 @@ export async function browserRequest(request: Request, env: Env, next: (request:
             }
             const id = crypto.randomUUID();
             const body = authenticationInput;
-            const actor = (await activeRows(env, headers)).find((row) => row.id === headers.get(accountHeader)) ?? (await activeRows(env, headers))[0];
             const sensitive = connectorTest || (body.purpose && body.purpose !== 'login');
+            const actors = sensitive ? (await accountSnapshot(env, headers)).active : [];
+            const actor = actors.find((row) => row.id === headers.get(accountHeader)) ?? actors[0];
             const oauthQuery = typeof body.oauth_query === 'string' ? body.oauth_query : '';
             if (oauthQuery && !await verifyOAuthQueryParams(oauthQuery, env.BETTER_AUTH_SECRET)) return Response.json({ code: 'INVALID_OAUTH_QUERY' }, { status: 400 });
             const inserted = await env.DB.prepare(`INSERT INTO "browserAuthFlow" ("id", "browserHash", "kind", "locale", "accountId", "targetUserId", "originSessionId", "oauthQuery", "expiresAt")
@@ -410,7 +422,16 @@ export async function browserRequest(request: Request, env: Env, next: (request:
             if (!inserted) return Response.json({ code: 'TOO_MANY_REQUESTS' }, { status: 429 });
             headers.set(flowHeader, id);
         }
-        const flow = await readBrowserFlow(env, headers);
+        let inferred: BrowserFlow | null = null;
+        if (!headers.has(flowHeader)) {
+            if (url.pathname.startsWith('/api/auth/two-factor/verify-')) {
+                inferred = await inferBrowserFlow(env, headers, `${cookieNames.native}two_factor_flow-`);
+            } else if (url.pathname.startsWith('/api/auth/social/') && !socialStart) {
+                inferred = await inferBrowserFlow(env, headers, `${cookieNames.native}social_flow_flow-`);
+            }
+            if (inferred) headers.set(flowHeader, inferred.id);
+        }
+        const flow = inferred ?? await readBrowserFlow(env, headers);
         if (/^\/api\/auth\/callback\//.test(url.pathname) && !flow) {
             const hash = await browserHash(env, headers);
             const expired = hash ? await env.DB.prepare('SELECT "locale" FROM "browserAuthFlow" WHERE "browserHash" = ? AND ("id" = ? OR "upstreamState" = ?) LIMIT 1')
@@ -422,7 +443,7 @@ export async function browserRequest(request: Request, env: Env, next: (request:
         const socialChallenge = flow?.upstreamState && url.pathname.startsWith('/api/auth/two-factor/verify-');
         if (request.method === 'POST' && authenticationPaths.has(url.pathname)
             && (socialChallenge ? authenticationInput.oauth_query !== undefined
-                : !await browserOAuthQueryMatches(env, headers, authenticationInput.oauth_query))) return Response.json({ code: 'INVALID_OAUTH_QUERY' }, { status: 400 });
+                : !await browserOAuthQueryMatches(env, headers, flow, authenticationInput.oauth_query))) return Response.json({ code: 'INVALID_OAUTH_QUERY' }, { status: 400 });
         if (flow?.status === 'authenticated' && /^\/api\/auth\/two-factor\/verify-(totp|backup-code)$/.test(url.pathname)) {
             const user = await env.DB.prepare('SELECT "twoFactorEnabled" FROM "user" WHERE "id" = ?').bind(flow.userId).first<{ twoFactorEnabled: number }>();
             if (user?.twoFactorEnabled) return Response.json({ code: 'BROWSER_FLOW_EXPIRED' }, { status: 401 });
@@ -515,8 +536,7 @@ export function sameBrowserOAuthQuery(expected: string, candidate: string): bool
 }
 
 /** An independently valid signature does not authorize changing this transaction. */
-export async function browserOAuthQueryMatches(env: Env, headers: Headers, candidate: unknown): Promise<boolean> {
-    const flow = await readBrowserFlow(env, headers);
+export async function browserOAuthQueryMatches(env: Env, headers: Headers, flow: BrowserFlow | null, candidate: unknown): Promise<boolean> {
     if (!flow) return !headers.has(flowHeader) && (candidate === undefined || candidate === ''
         || (typeof candidate === 'string' && await verifyOAuthQueryParams(candidate, env.BETTER_AUTH_SECRET)));
     if (!flow.oauthQuery) return candidate === undefined || candidate === '';

@@ -367,7 +367,9 @@ export function socialAuthentication(env: Env, selected?: LoadedConnection) {
             handler: createAuthMiddleware(async (ctx) => {
                 const flow = await cookieFlow(ctx), data = await unpack(flow);
                 if (data.oauthQuery) {
-                    if (!ctx.headers || !await browserOAuthQueryMatches(env, ctx.headers, data.oauthQuery)) fail('INVALID_OAUTH_QUERY');
+                    if (!ctx.headers) fail('INVALID_OAUTH_QUERY');
+                    const browserFlow = await readBrowserFlow(env, ctx.headers);
+                    if (!await browserOAuthQueryMatches(env, ctx.headers, browserFlow, data.oauthQuery)) fail('INVALID_OAUTH_QUERY');
                     ctx.body.oauth_query = data.oauthQuery;
                 }
             }),

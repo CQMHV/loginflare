@@ -18,7 +18,7 @@ import { publicBranding, readBranding } from './branding-settings';
 import { mediaImageSources, publicMediaBase } from './public-assets';
 import { socialConnections, connection } from './social-connections';
 import { databaseRateLimit } from './rate-limit';
-import { browserRequest, browserRoutes, signOutBrowserAccount } from './browser-accounts';
+import { browserRequest, createBrowserRoutes } from './browser-accounts';
 import { accessManagement } from './access-management';
 import { auditLogs, auditRequestHeader, observeAudit } from './audit';
 import { machines } from './machines';
@@ -125,6 +125,7 @@ const privatePaths = new Set(['/update-user', '/verify-password', '/change-passw
     '/two-factor/enable', '/two-factor/disable', '/two-factor/generate-backup-codes',
     '/social/security', '/social/unlink', '/social/set-password', '/social/avatar-source']);
 const app = new Hono<{ Bindings: Env }>();
+const { browserRoutes, signOutBrowserAccount } = createBrowserRoutes(createAuth);
 
 function logPath(path: string): string {
     if (path.startsWith('/api/management/')) return '/api/management/v1/:resource';
