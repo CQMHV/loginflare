@@ -129,3 +129,18 @@ it('stops before scanning or deleting when its wall-clock budget is spent', asyn
     const result = await maintainDatabase(env, now, () => calls++ === 0 ? 0 : 20_001);
     expect(result).toMatchObject({ batches: 0, deleted: {}, budgetExhausted: true });
 });
+
+it('checks the cascade from expired sessions to proofs through the session index', async () => {
+    const plan = await env.DB.prepare('EXPLAIN QUERY PLAN DELETE FROM "session" WHERE "id" = ?')
+        .bind('expired').all<{ detail: string }>();
+    expect(plan.results.some(({ detail }) => detail.includes('securityProof_sessionId_idx'))).toBe(true);
+    const now = Date.now();
+    await fixture(now);
+    await addSession('expired', now - 600_000, now);
+    for (const id of ['expired', 'origin']) {
+        await env.DB.prepare(`INSERT INTO "securityProof" ("id", "userId", "sessionId", "purpose", "expiresAt")
+            VALUES (?, 'owner', ?, 'link', ?)`).bind(id, id, now + 10_000).run();
+    }
+    await maintainDatabase(env, now);
+    expect((await env.DB.prepare('SELECT "id" FROM "securityProof"').all()).results).toEqual([{ id: 'origin' }]);
+});

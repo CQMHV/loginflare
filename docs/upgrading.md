@@ -68,7 +68,9 @@ Local `apply` exercises database release only: it does not start or publish a Wo
 
 ## Migrations and Fork changes
 
-`release.json` pins official version and migration digests. `migrations/online.json` records reviewed compatible online migrations. For 0.1.0, applying 0024–0027 was tested with the 23-migration Worker still serving password login, retained sessions, OIDC PKCE, UserInfo and refresh tokens. The 27-migration baseline passed the same regression. `scripts/upgrade-compatibility.mjs` maintains this evidence. Deeply customized forks require their own validation.
+The unreleased Worker requires `0028_security_proof_session.sql`. Apply it before promoting the Worker. It adds an index on `securityProof.sessionId` for session expiry and leaves account data, foreign keys and the first 27 migrations unchanged. Both historical Workers passed the local upgrade checks on the migrated database. A managed instance missing the migration fails readiness and rejects business requests from the new Worker.
+
+`release.json` pins official version and migration digests. `migrations/online.json` records reviewed compatible online migrations. `scripts/upgrade-compatibility.mjs` upgrades installations from the 23- and 27-migration baselines. It tests the previous Worker on the migrated database before switching to the new Worker. Both runs check password login, retained sessions, OIDC PKCE, UserInfo, refresh tokens and readiness. Deeply customized forks require their own validation.
 
 Keep downstream migration names, digests and approvals intact. The acceptance-only `0024_acceptance_probe.sql`, for example, is not official. Append new custom migrations to the complete history, test representative data with your own previous Worker, and register their SHA-256 approvals. Conflicting order or modified applied files block publication; tools do not rename, reorder or delete history. Unreviewed or incompatible changes need a separate maintenance procedure.
 

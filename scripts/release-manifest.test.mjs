@@ -22,14 +22,16 @@ test('a fork may add migrations but cannot silently alter official history or re
     mkdirSync(resolve(root, 'migrations'));
     for (const file of ['release.json', 'package.json', 'migrations/online.json']) writeFileSync(resolve(root, file), readFileSync(file));
     const bundle = buildMigrationBundle();
-    const fork = { ...bundle, migrations: [...bundle.migrations, { name: '0028_fork.sql', hash: 'fork' }] };
+    const next = String(Number(bundle.migrations.at(-1).name.split('_')[0]) + 1).padStart(4, '0');
+    const name = `${next}_fork.sql`;
+    const fork = { ...bundle, migrations: [...bundle.migrations, { name, hash: 'fork' }] };
     assert.doesNotThrow(() => loadRelease(root, fork));
     const changed = { ...bundle, migrations: bundle.migrations.map((migration, index) => index ? migration : { ...migration, hash: 'changed' }) };
     assert.throws(() => loadRelease(root, changed), /Official migration/);
     writeFileSync(resolve(root, 'package.json'), '{"version":"0.0.0"}');
     assert.throws(() => loadRelease(root, fork), /versions must agree/);
     writeFileSync(resolve(root, 'package.json'), readFileSync('package.json'));
-    writeFileSync(resolve(root, 'migrations/online.json'), JSON.stringify({ '0028_fork.sql': 'wrong' }));
+    writeFileSync(resolve(root, 'migrations/online.json'), JSON.stringify({ [name]: 'wrong' }));
     assert.throws(() => loadRelease(root, fork), /approval differs/);
 });
 

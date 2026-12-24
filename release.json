@@ -121,6 +121,10 @@
         {
             "name": "0027_business_events.sql",
             "digest": "cfa053536344c2664da3e6f1eebe069b82d3425871e802b1a87fce0eb099af10"
+        },
+        {
+            "name": "0028_security_proof_session.sql",
+            "digest": "2e9e547dfd9290fe9c9b783c6397662279d78435e83dfccdb13e197a7c8ff5c9"
         }
     ]
 }

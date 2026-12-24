@@ -50,7 +50,8 @@ test('planning is read-only for new and initialized databases and blocks unsafe 
 test('preflight separates upstream approvals, downstream migrations and unknown databases', async (t) => {
     const f = fixture(t);
     await f.apply();
-    const extra = { name: '0028_fork.sql', hash: 'fork-hash', statements: ['CREATE TABLE forkData (id INTEGER PRIMARY KEY)'] };
+    const next = String(Number(bundle.migrations.at(-1).name.split('_')[0]) + 1).padStart(4, '0');
+    const extra = { name: `${next}_fork.sql`, hash: 'fork-hash', statements: ['CREATE TABLE forkData (id INTEGER PRIMARY KEY)'] };
     const options = { ...f.options, migrations: [...bundle.migrations, extra] };
     assert.match((await inspectUpgrade(options)).blockers.join(), /no matching online/);
     assert.equal(requireUpgrade(await inspectUpgrade({ ...options, online: { [extra.name]: extra.hash } })).pending.length, 1);

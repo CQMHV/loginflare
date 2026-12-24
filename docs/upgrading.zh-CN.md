@@ -68,7 +68,9 @@ pnpm upgrade:verify --local --state work/upgrade-demo
 
 ## 迁移与自有修改
 
-`release.json` 固定官方版本和迁移摘要，`migrations/online.json` 登记审核过的在线兼容迁移。0.1.0 已验证 0024–0027 执行后，23 项基线旧 Worker 的密码登录、原会话、OIDC PKCE、UserInfo 和刷新令牌仍可用；当前 27 项基线也通过相同回归。该证据由 `scripts/upgrade-compatibility.mjs` 持续验证，深度修改的 Fork 需要单独验证。
+当前未发布的 Worker 需要先应用 `0028_security_proof_session.sql` 再切换版本。该迁移为 `securityProof.sessionId` 增加索引，加快清理过期会话时的关联检查。账号数据、外键规则及前 27 项迁移保持不变。两个历史基线的 Worker 均已在迁移后的本地数据库通过升级检查。受管实例缺少这项迁移时，新 Worker 的就绪检查会失败，业务请求会被拒绝。
+
+`release.json` 固定官方版本和迁移摘要，`migrations/online.json` 登记审核过的在线兼容迁移。`scripts/upgrade-compatibility.mjs` 分别从 23 项和 27 项迁移的历史基线升级，先在迁移后的数据库上运行旧 Worker，再切换到新 Worker。两次都检查密码登录、原会话、OIDC PKCE、UserInfo、刷新令牌和就绪状态。深度修改的 Fork 需要单独验证。
 
 下游自有迁移保留原名称、摘要和审批记录；例如验收环境的 `0024_acceptance_probe.sql` 不属于官方迁移。新增自有迁移须追加到完整历史，并在代表性数据及自己的上一版 Worker 验证后登记 SHA-256。顺序冲突或已执行文件被改动时发布阻断，不会自动重排、改名或删除记录。未经审核或不兼容的变更另走维护流程。
 
