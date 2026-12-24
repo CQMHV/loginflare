@@ -96,6 +96,8 @@ Open `http://localhost:5173` (the configured authentication origin). The root en
 
 Development and local database commands share `.cloudflare/state`, using `wrangler.local.jsonc`. Cloudflare Workers Builds manages remote releases separately.
 
+Stop local writers before running [`pnpm db:backup`](docs/scaling.md#schema-and-recovery-gate). If a listed database or media object disappears during the backup, the command fails. Discard the incomplete output and retry in a fresh directory once writes have stopped.
+
 ### First administrator
 
 Register the intended administrator as an ordinary account and verify its email. Promote that exact address with the local operator command:

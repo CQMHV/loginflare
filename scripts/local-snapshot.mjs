@@ -1,11 +1,11 @@
-import { copyFile, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { copyFile, mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync, backup } from 'node:sqlite';
 import { createReadStream } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { isAbsolute, relative } from 'node:path';
-import { realpath } from 'node:fs/promises';
+
+const checksumConcurrency = 8;
 
 async function checksum(file) {
     const hash = createHash('sha256');
@@ -35,6 +35,26 @@ export async function verifyLocalSnapshot(destination) {
     return { files: manifest.files.length, integrity: 'ok' };
 }
 
+async function listStateFiles(directory) {
+    try { return await readdir(directory, { recursive: true }); }
+    catch (error) {
+        // A store may not exist yet. Losing part of a store during backup must fail the snapshot.
+        if (error.code === 'ENOENT' && error.path === directory) return [];
+        throw error;
+    }
+}
+
+async function backupDatabase(sourceFile, target, store) {
+    const source = new DatabaseSync(sourceFile, { readOnly: true });
+    try { await backup(source, target); } finally { source.close(); }
+    const check = new DatabaseSync(target, { readOnly: true });
+    try {
+        if (check.prepare('PRAGMA integrity_check').get().integrity_check !== 'ok') {
+            throw new Error(store === 'r2' ? 'R2 snapshot integrity failed.' : 'Snapshot integrity failed.');
+        }
+    } finally { check.close(); }
+}
+
 export async function snapshotLocal(root, output, stateRoot, allowEmpty = false) {
     const settings = JSON.parse(await readFile(join(root, 'wrangler.local.jsonc'), 'utf8'));
     const binding = settings.d1_databases?.find((value) => value.binding === 'DB');
@@ -42,40 +62,23 @@ export async function snapshotLocal(root, output, stateRoot, allowEmpty = false)
     if (settings.r2_buckets?.some((bucket) => bucket.remote !== false)) throw new Error('Local snapshots require explicit local R2 bindings.');
     const destination = resolve(output ?? join(root, 'work/backups', new Date().toISOString().replaceAll(':', '-')));
     await mkdir(destination, { recursive: true });
-    const state = join(stateRoot ?? join(root, '.cloudflare/state'), 'v3/d1');
+    const state = join(stateRoot ?? join(root, '.cloudflare/state'), 'v3');
     const files = [];
-    try {
-        for (const file of await readdir(state, { recursive: true })) {
-            if (!file.endsWith('.sqlite')) continue;
-            const target = join(destination, 'd1', file);
+    // R2 includes SQLite metadata and blobs. Back up the databases, never their WAL files.
+    for (const store of ['d1', 'r2']) {
+        const directory = join(state, store);
+        for (const file of await listStateFiles(directory)) {
+            const source = join(directory, file);
+            const sqlite = file.endsWith('.sqlite');
+            if (store === 'd1' && !sqlite) continue;
+            if (store === 'r2' && (/-(wal|shm)$/.test(file) || !(await stat(source)).isFile())) continue;
+            const target = join(destination, store, file);
             await mkdir(dirname(target), { recursive: true });
-            const source = new DatabaseSync(join(state, file), { readOnly: true });
-            try { await backup(source, target); } finally { source.close(); }
-            const check = new DatabaseSync(target, { readOnly: true });
-            try { if (check.prepare('PRAGMA integrity_check').get().integrity_check !== 'ok') throw new Error('Snapshot integrity failed.'); }
-            finally { check.close(); }
-            files.push(`d1/${file.replaceAll('\\', '/')}`);
+            if (sqlite) await backupDatabase(source, target, store);
+            else await copyFile(source, target);
+            files.push(`${store}/${file.replaceAll('\\', '/')}`);
         }
-    } catch (error) { if (error.code !== 'ENOENT') throw error; }
-    // Pause avatar writes before taking a combined snapshot. R2 includes SQLite
-    // metadata and blob files; copying live WAL files is not a database backup.
-    const objects = join(stateRoot ?? join(root, '.cloudflare/state'), 'v3/r2');
-    try {
-        for (const file of await readdir(objects, { recursive: true })) {
-            const sourceFile = join(objects, file);
-            if (!(await stat(sourceFile)).isFile() || /-(wal|shm)$/.test(file)) continue;
-            const target = join(destination, 'r2', file);
-            await mkdir(dirname(target), { recursive: true });
-            if (file.endsWith('.sqlite')) {
-                const source = new DatabaseSync(sourceFile, { readOnly: true });
-                try { await backup(source, target); } finally { source.close(); }
-                const check = new DatabaseSync(target, { readOnly: true });
-                try { if (check.prepare('PRAGMA integrity_check').get().integrity_check !== 'ok') throw new Error('R2 snapshot integrity failed.'); }
-                finally { check.close(); }
-            } else await copyFile(sourceFile, target);
-            files.push(`r2/${file.replaceAll('\\', '/')}`);
-        }
-    } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
     for (const file of ['.dev.vars', 'work/local-preview-accounts.json', 'work/local-expanded-preview-accounts.json']) {
         try {
             await mkdir(dirname(join(destination, file)), { recursive: true });
@@ -88,7 +91,13 @@ export async function snapshotLocal(root, output, stateRoot, allowEmpty = false)
         if (allowEmpty) return { destination, files: 0, integrity: 'empty' };
         throw new Error('No local database to snapshot.');
     }
-    const sha256 = Object.fromEntries(await Promise.all(files.map(async (file) => [file, await checksum(join(destination, file))])));
+    // A media bucket can contain far more objects than the process can open at once.
+    const sha256 = Object.create(null);
+    for (let offset = 0; offset < files.length; offset += checksumConcurrency) {
+        const batch = files.slice(offset, offset + checksumConcurrency);
+        const digests = await Promise.all(batch.map((file) => checksum(join(destination, file))));
+        batch.forEach((file, index) => { sha256[file] = digests[index]; });
+    }
     await writeFile(join(destination, 'manifest.json'), JSON.stringify({ format: 1, createdAt: new Date().toISOString(), databaseId: binding.database_id, files, sha256 }, null, 2));
     await verifyLocalSnapshot(destination);
     return { destination, files: files.length, integrity: 'ok' };

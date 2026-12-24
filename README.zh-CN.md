@@ -96,6 +96,8 @@ pnpm dev
 
 开发与本地数据库命令通过 `wrangler.local.jsonc` 共用 `.cloudflare/state`。远程发布由 Cloudflare Workers Builds 单独管理。
 
+运行 [`pnpm db:backup`](docs/scaling.md#schema-and-recovery-gate) 前，请停止本地写入。如果备份过程中已列出的数据库或媒体对象消失，命令会报错。请勿使用这次不完整的备份，确认写入停止后再用新目录重试。
+
 ### 首个管理员
 
 先将预期的管理员注册为普通账号，并完成邮箱验证，再运行本地运维命令提升指定邮箱：
