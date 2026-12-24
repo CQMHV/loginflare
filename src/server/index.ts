@@ -16,7 +16,7 @@ import { maximumImageBytes } from '../shared/image-limits';
 import { branding } from './branding';
 import { publicBranding, readBranding } from './branding-settings';
 import { mediaImageSources, publicMediaBase } from './public-assets';
-import { socialConnections, connection } from './social-connections';
+import { createSocialConnections, connection } from './social-connections';
 import { databaseRateLimit } from './rate-limit';
 import { browserRequest, createBrowserRoutes } from './browser-accounts';
 import { accessManagement } from './access-management';
@@ -231,11 +231,11 @@ app.route('/api', management);
 app.route('/api/oauth', consent);
 app.route('/', avatars);
 app.route('/', branding);
-app.route('/', socialConnections);
+app.route('/', createSocialConnections(createAuth));
 app.all('/.well-known/oauth-authorization-server/api/auth', async (c) => {
     c.header('Access-Control-Allow-Origin', '*');
     c.header('Cache-Control', 'no-store');
-    const response = await createAuth(c.env, undefined, undefined, undefined, undefined, [], (await readBranding(c.env.DB)).name).handler(c.req.raw);
+    const response = await createAuth(c.env).handler(c.req.raw);
     return c.newResponse(response.body, response);
 });
 app.use('/api/auth/*', async (c, next) => {
@@ -295,7 +295,12 @@ app.all('/api/auth/*', async (c) => {
     }
     const selected = selectedId ? await connection(c.env, selectedId, !!callbackId || body.purpose === 'test') : null;
     if (selectedId && !selected) return c.json({ code: 'SOCIAL_CONNECTION_NOT_FOUND' }, 404);
-    const auth = createAuth(c.env, delivery, (task) => c.executionCtx.waitUntil(task), selected ?? undefined, undefined, [], (await readBranding(c.env.DB)).name);
+    // Only enrollment embeds the brand in native responses. Mail reads the current brand when sending.
+    const enrollment = path === '/two-factor/enable' || path === '/passkey/generate-register-options';
+    const auth = createAuth(c.env, {
+        delivery, schedule: (task) => c.executionCtx.waitUntil(task), selected: selected ?? undefined,
+        brandName: enrollment ? (await readBranding(c.env.DB)).name : undefined,
+    });
     // The native get-session endpoint already validates its own session and user.
     const adminPath = path.startsWith('/admin/');
     if (privatePaths.has(path) || adminPath) {

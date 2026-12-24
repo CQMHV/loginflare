@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { APIError } from 'better-auth/api';
-import { createAuth } from './auth';
+import { createAuth, readSession, type Identity } from './auth';
 import type { Env } from './config';
 import { PaginationError, pageBoundary, pageResult, readPageInput } from './pagination';
 import { databaseRateLimit } from './rate-limit';
@@ -10,8 +10,7 @@ import { identityScopes } from './api-access-policy';
 
 type Auth = ReturnType<typeof createAuth>;
 type NativeClient = Awaited<ReturnType<Auth['api']['getOAuthClient']>>;
-type Identity = NonNullable<Awaited<ReturnType<Auth['api']['getSession']>>>;
-type ApplicationEnv = { Bindings: Env; Variables: { auth: Auth; identity: Identity; management: ApplicationManagement } };
+type ApplicationEnv = { Bindings: Env; Variables: { identity: Identity; management: ApplicationManagement } };
 interface OwnerSummaryFields extends ApplicationOwnership { ownerName?: string | null; ownerEmail?: string | null }
 interface StoredApplication extends OwnerSummaryFields { metadata: string | null }
 
@@ -70,13 +69,11 @@ function createApplications(administrator: boolean) {
     applications.use('*', async (c, next) => {
         if (!['GET', 'POST', 'PATCH'].includes(c.req.method)) return c.json({ code: 'METHOD_NOT_ALLOWED' }, 405);
         if (c.req.method !== 'GET' && c.req.header('origin') !== c.env.AUTH_URL) return c.json({ code: 'INVALID_ORIGIN' }, 403);
-        const auth = createAuth(c.env);
-        const identity = await auth.api.getSession({ headers: c.req.raw.headers, query: { disableRefresh: true } });
+        const identity = await readSession(c.env, c.req.raw.headers);
         if (!identity) return c.json({ code: 'UNAUTHORIZED' }, 401);
         if (identity.user.banned || !identity.user.emailVerified || (administrator && identity.user.role !== 'admin')) return c.json({ code: 'FORBIDDEN' }, 403);
         const management = { userId: identity.user.id, sessionId: identity.session.id, administrator };
         c.set('identity', identity); c.set('management', management);
-        c.set('auth', createAuth(c.env, undefined, undefined, undefined, management));
         if (c.req.method !== 'GET' && c.req.header('content-type')?.split(';')[0]?.trim() !== 'application/json') return c.json({ code: 'INVALID_INPUT' }, 400);
         if (c.req.method !== 'GET') {
             const limit = await databaseRateLimit(c.env.DB).consume(`loginflare:application-write:${identity.user.id}`, { window: 60, max: 30 });
@@ -107,7 +104,7 @@ function createApplications(administrator: boolean) {
         const input = applicationCreateSchema.safeParse(await c.req.json().catch(() => null));
         if (!input.success) return c.json({ code: 'INVALID_INPUT', fieldErrors: applicationFieldErrors(input.error) }, 400);
         const data = input.data;
-        const client = await c.var.auth.api.adminCreateOAuthClient({
+        const client = await createAuth(c.env, { management: c.var.management }).api.adminCreateOAuthClient({
             headers: c.req.raw.headers,
             body: {
                 client_name: data.name,
@@ -132,7 +129,7 @@ function createApplications(administrator: boolean) {
     applications.get('/:clientId', async (c) => {
         const ownership = await stored(c, c.req.param('clientId'));
         if (!ownership) return c.json({ code: 'APPLICATION_NOT_FOUND' }, 404);
-        const client = await c.var.auth.api.getOAuthClient({ headers: c.req.raw.headers, query: { client_id: c.req.param('clientId') } });
+        const client = await createAuth(c.env, { management: c.var.management }).api.getOAuthClient({ headers: c.req.raw.headers, query: { client_id: c.req.param('clientId') } });
         return c.json({ application: { ...application(client, ownership), ...ownerSummary(ownership) }, issuer: `${c.env.AUTH_URL}/api/auth` });
     });
 
@@ -151,7 +148,7 @@ function createApplications(administrator: boolean) {
         const capabilities = await c.env.DB.prepare(`SELECT p."scope" FROM "apiPermission" p JOIN "oauthResource" r ON r."id" = p."resourceId"
             JOIN "oauthClientResource" link ON link."resourceId" = r."identifier" WHERE link."clientId" = ?`).bind(c.req.param('clientId')).all<{ scope: string }>();
         const apiScopes = capabilities.results.map((item) => item.scope);
-        const auth = createAuth(c.env, undefined, undefined, undefined, management, apiScopes);
+        const auth = createAuth(c.env, { management, businessScopes: apiScopes });
         const client = await auth.api.adminUpdateOAuthClient({
             headers: c.req.raw.headers,
             body: {
@@ -178,7 +175,7 @@ function createApplications(administrator: boolean) {
         const ownership = await stored(c, c.req.param('clientId'));
         if (!ownership) return c.json({ code: 'APPLICATION_NOT_FOUND' }, 404);
         if (!administrator && ownership.adminSuspended) return c.json({ code: 'APPLICATION_SUSPENDED' }, 403);
-        const client = await c.var.auth.api.rotateClientSecret({ headers: c.req.raw.headers, body: { client_id: c.req.param('clientId') } });
+        const client = await createAuth(c.env, { management: c.var.management }).api.rotateClientSecret({ headers: c.req.raw.headers, body: { client_id: c.req.param('clientId') } });
         return c.json({ clientSecret: client.client_secret });
     });
     return applications;

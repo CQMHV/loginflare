@@ -45,12 +45,23 @@ it('reads a session once per request and continues to observe immediate suspensi
     const current = await client.request('/api/auth/get-session', { cookie });
     expect(current.status).toBe(200); expect(await current.json()).toHaveProperty('user.email', 'person@example.test');
     expect(meter.queries.filter((sql) => /from\s+"?session"?\s/i.test(sql))).toHaveLength(1);
+    expect(meter.queries.some((sql) => sql.includes('siteBranding'))).toBe(false);
     await env.DB.prepare('UPDATE user SET banned = 1').run();
     const banned = await client.request('/api/auth/get-session', { cookie });
     expect(banned.status).toBe(403); expect(await banned.json()).toEqual({ code: 'USER_BANNED' });
     await env.DB.prepare('UPDATE user SET banned = 0').run();
     await env.DB.prepare('DELETE FROM session').run();
     expect(await (await client.request('/api/auth/get-session', { cookie })).json()).toBeNull();
+});
+
+it('loads business scopes for discovery but skips the catalog and branding for JWKS', async () => {
+    const client = harness(), meter = observeSql(env.DB);
+    client.bindings.DB = meter.database;
+    expect((await client.request('/api/auth/jwks')).status).toBe(200);
+    expect(meter.queries.some((sql) => /siteBranding|apiPermission/.test(sql))).toBe(false);
+    meter.queries.length = 0;
+    expect((await client.request('/api/auth/.well-known/openid-configuration')).status).toBe(200);
+    expect(meter.queries.filter((sql) => sql.includes('apiPermission'))).toHaveLength(1);
 });
 
 it('uses the first session page itself to determine whether another session exists', async () => {

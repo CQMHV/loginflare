@@ -1,7 +1,6 @@
 import { Hono } from 'hono';
 import { verifyOAuthQueryParams } from '@better-auth/oauth-provider';
 import { createAuth } from './auth';
-import { readBranding } from './branding-settings';
 import type { Env } from './config';
 import { advanceBrowserOAuthFlow, browserAccounts, browserOAuthQueryMatches, consumeBrowserFlow, readBrowserFlow, resolveBrowserRequest } from './browser-accounts';
 import { activeApiToken, businessScopeCatalog, identityScopes, knownApiScopes, permittedApiScopes } from './api-access-policy';
@@ -99,7 +98,8 @@ oauth.all('*', async (c) => {
     const path = c.req.path.slice('/api/auth'.length);
     const methods = protocolRoutes[path];
     if (!methods) return c.json({ code: 'NOT_FOUND' }, 404);
-    const discovery = path.startsWith('/.well-known/') || path === '/jwks';
+    const metadata = path.startsWith('/.well-known/');
+    const discovery = metadata || path === '/jwks';
     const origin = c.req.header('origin');
     if (discovery) c.header('Access-Control-Allow-Origin', '*');
     else if (browserProtocol.has(path) && origin && origin !== c.env.AUTH_URL) {
@@ -143,13 +143,11 @@ oauth.all('*', async (c) => {
         if ([...form.keys()].some((key) => !authorizationFields.has(key) || form.getAll(key).length !== 1)
             || (form.has('response_mode') && form.get('response_mode') !== 'query')
             || (form.get('prompt')?.split(' ').some((value) => !['login', 'consent', 'none', 'select_account'].includes(value)))) return c.json({ error: 'invalid_request' }, 400);
-    }
-    if (path === '/oauth2/authorize') {
         const scopes = form.get('scope')?.split(' ').filter(Boolean) ?? [];
         if ((form.has('resource') || scopes.some((scope) => !identityScopes.includes(scope)))
             && !await knownApiScopes(c.env, form.get('client_id') ?? '', form.has('resource') ? [form.get('resource')!] : [], scopes)) return c.json({ error: 'invalid_scope' }, 400);
     }
-    const auth = createAuth(c.env, undefined, undefined, undefined, undefined, discovery ? await businessScopeCatalog(c.env) : [], (await readBranding(c.env.DB)).name);
+    const auth = createAuth(c.env, { businessScopes: metadata ? await businessScopeCatalog(c.env) : [] });
     if (jsonBody) {
         const signed = jsonBody.oauth_query;
         if (typeof signed !== 'string' || !await verifyOAuthQueryParams(signed, (await auth.$context).secret)

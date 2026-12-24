@@ -46,9 +46,12 @@ it.each(['en-US', 'zh-CN'] as const)('uses current branding in every %s email, i
     }
 });
 
-it('uses the current brand for authenticator enrollment and the public management API title', async () => {
+it('uses the current brand for passkey and authenticator enrollment and the public management API title', async () => {
     const { client, cookie } = await admin();
     await update(client, cookie, await current(client), { name: 'Example Accounts' });
+    const registration = await client.request('/api/auth/passkey/generate-register-options', { cookie, body: { password } });
+    expect(registration.status).toBe(200);
+    expect(await registration.json()).toMatchObject({ rp: { name: 'Example Accounts' } });
     const enrollment = await client.request('/api/auth/two-factor/enable', { cookie, body: { password } });
     expect(enrollment.status, await enrollment.clone().text()).toBe(200);
     const { totpURI } = await enrollment.json<{ totpURI: string }>();

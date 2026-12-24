@@ -2,7 +2,9 @@ import { env } from 'cloudflare:workers';
 import { applyD1Migrations, reset } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { harness, session } from './helpers';
+import { observeSql } from './observe-sql';
 import { pageResult, readPageInput } from '../src/server/pagination';
+import { createAuth, readSession } from '../src/server/auth';
 
 interface Page<T> { items: T[]; pageInfo: { nextCursor: string | null; previousCursor: string | null }; hasOtherSessions?: boolean }
 interface ListedUser { id: string; username: string; email: string; createdAt: string }
@@ -53,6 +55,52 @@ it('imports the cursor key once across verification and both outgoing signatures
         await expect(read(crypto.randomUUID())).rejects.toMatchObject({ code: 'INVALID_CURSOR' });
         expect(imports).toHaveBeenCalledTimes(4);
     } finally { imports.mockRestore(); }
+});
+
+it('keeps the native identity, session freshness and expiration hooks on the session-only path', async () => {
+    const client = harness();
+    const headers = new Headers({ cookie: await client.administrator() });
+    await env.DB.prepare('UPDATE "user" SET "twoFactorEnabled" = 1, "locale" = ?, "username" = ?').bind('zh-CN', 'admin_test').run();
+    const full = createAuth(client.bindings);
+    const native = await full.api.getSession({ headers, query: { disableRefresh: true } });
+    expect(native?.user).toMatchObject({ role: 'admin', twoFactorEnabled: true, locale: 'zh-CN', username: 'admin_test' });
+    expect(await readSession(client.bindings, headers)).toEqual({
+        ...native, freshAge: (await full.$context).sessionConfig.freshAge,
+    });
+    await env.DB.prepare('UPDATE "session" SET "expiresAt" = ? WHERE "id" = ?').bind(date, native!.session.id).run();
+    const meter = observeSql(env.DB);
+    expect(await readSession({ ...client.bindings, DB: meter.database }, headers)).toBeNull();
+    expect(await env.DB.prepare('SELECT id FROM session WHERE id = ?').bind(native!.session.id).first()).toBeNull();
+    // The OAuth provider checks both kinds of credentials before session deletion.
+    for (const table of ['oauthAccessToken', 'oauthRefreshToken']) {
+        expect(meter.queries.some((sql) => sql.includes(`"${table}"`) && sql.includes('"sessionId"')), table).toBe(true);
+    }
+});
+
+it('isolates native session reads across concurrent requests with different keys and database bindings', async () => {
+    const left = harness(), right = harness();
+    right.bindings.BETTER_AUTH_SECRET = crypto.randomUUID();
+    const a = new Headers({ cookie: await left.administrator('first@example.test') });
+    const b = new Headers({ cookie: await right.administrator('second@example.test') });
+    const leftDb = observeSql(env.DB), rightDb = observeSql(env.DB);
+    left.bindings.DB = leftDb.database;
+    right.bindings.DB = rightDb.database;
+    const [first, second, wrongLeft, wrongRight] = await Promise.all([
+        readSession(left.bindings, a), readSession(right.bindings, b),
+        readSession(left.bindings, b), readSession(right.bindings, a),
+    ]);
+    expect(first?.user.email).toBe('first@example.test');
+    expect(second?.user.email).toBe('second@example.test');
+    expect(wrongLeft).toBeNull();
+    expect(wrongRight).toBeNull();
+    expect(leftDb.queries).toHaveLength(1);
+    expect(rightDb.queries).toHaveLength(1);
+    await env.DB.prepare('UPDATE "session" SET "expiresAt" = ? WHERE "id" = ?').bind(date, first!.session.id).run();
+    const [expired, current] = await Promise.all([readSession(left.bindings, a), readSession(right.bindings, b)]);
+    expect(expired).toBeNull();
+    expect(current?.session.id).toBe(second!.session.id);
+    expect(rightDb.queries).toHaveLength(2);
+    expect(leftDb.queries.some((sql) => sql.includes('"oauthRefreshToken"'))).toBe(true);
 });
 
 describe('bounded account and application reads', () => {

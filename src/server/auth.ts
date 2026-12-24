@@ -22,8 +22,49 @@ import { accountPasskeys } from './passkeys';
 import { classifyAuthFailure, type AuthRequestState } from './auth-errors';
 
 export type AuthFactory = typeof createAuth;
+export type SessionReader = typeof readSession;
+export type Identity = NonNullable<Awaited<ReturnType<SessionReader>>>;
 
-export function createAuth(env: Env, delivery: AuthRequestState = { failed: false }, schedule?: (task: Promise<unknown>) => void, selected?: LoadedConnection, management?: ApplicationManagement, businessScopes: string[] = [], brandName: string = defaultBranding.name) {
+interface AuthOptions {
+    delivery?: AuthRequestState;
+    schedule?: (task: Promise<unknown>) => void;
+    selected?: LoadedConnection;
+    management?: ApplicationManagement;
+    businessScopes?: string[];
+    brandName?: string;
+}
+
+const providerDefaults = {
+    loginPage: '/en-us/login',
+    consentPage: '/en-us/consent',
+    scopes: ['openid', 'profile', 'email', 'offline_access', ...managementScopes],
+    enforcePerClientResources: true,
+    grantTypes: ['authorization_code', 'refresh_token', 'client_credentials'],
+    m2mAccessTokenExpiresIn: 300,
+    allowDynamicClientRegistration: false,
+    allowUnauthenticatedClientRegistration: false,
+    clientReference: () => 'loginflare',
+} satisfies Parameters<typeof oauthProvider>[0];
+
+// Only the native getSession call uses this plugin definition, including its
+// session deletion hooks. It captures no Worker bindings, keys or identity.
+// Token claims, account selection and client management belong to the full API.
+const sessionProvider = oauthProvider({ ...providerDefaults, clientPrivileges: async () => false });
+
+export function createAuth(env: Env, options: AuthOptions = {}) {
+    return buildAuth(env, options, false);
+}
+
+/** Read the current native session without constructing unrelated sign-in and enrollment endpoints. */
+export async function readSession(env: Env, headers: Headers) {
+    const auth = buildAuth(env, {}, true);
+    const identity = await auth.api.getSession({ headers, query: { disableRefresh: true } });
+    return identity && { ...identity, freshAge: (await auth.$context).sessionConfig.freshAge };
+}
+
+function buildAuth(env: Env, {
+    delivery = { failed: false }, schedule, selected, management, businessScopes = [], brandName = defaultBranding.name,
+}: AuthOptions, sessionOnly: boolean) {
     validateConfig(env);
     const policy = createOAuthPolicy(env);
     const multifactor = twoFactor({ issuer: brandName, allowPasswordless: true });
@@ -99,7 +140,7 @@ export function createAuth(env: Env, delivery: AuthRequestState = { failed: fals
         },
         session: { cookieCache: { enabled: false }, additionalFields: { socialFlowId: { type: 'string', required: false, input: false }, passkeyId: { type: 'string', required: false, input: false, returned: false } } },
         advanced: {
-            database: { validateSchema: false },
+            database: { validateSchema: false, joins: sessionOnly },
             useSecureCookies: env.APP_ENV !== 'development',
             ipAddress: { ipAddressHeaders: ['cf-connecting-ip'] },
         },
@@ -135,15 +176,19 @@ export function createAuth(env: Env, delivery: AuthRequestState = { failed: fals
             },
         },
         plugins: [
+            // getSession can delete a session that expired during the request.
+            // Keep the policy, provider and native session hooks on both paths.
             applicationPolicy(management),
             policy.plugin,
-            emailManagement(env, schedule),
-            accountDeletion(env, (ctx, code) => multifactor.endpoints.verifyTOTP({ ...ctx, body: { code } })),
+            ...(sessionOnly ? [] as const : [
+                emailManagement(env, schedule),
+                accountDeletion(env, (ctx, code) => multifactor.endpoints.verifyTOTP({ ...ctx, body: { code } })),
+            ] as const),
             admin({ defaultRole: 'user', adminRoles: ['admin'] }),
             username({ displayUsername: false }),
-            accountPasskeys(env, brandName),
+            ...(sessionOnly ? [] as const : [accountPasskeys(env, brandName)] as const),
             multifactor,
-            socialAuthentication(env, selected),
+            ...(sessionOnly ? [] as const : [socialAuthentication(env, selected)] as const),
             browserSessionPlugin(env),
             multiSession({ maximumSessions: 5 }),
             jwt({
@@ -151,21 +196,14 @@ export function createAuth(env: Env, delivery: AuthRequestState = { failed: fals
                 jwt: { issuer: `${env.AUTH_URL}/api/auth` },
                 disableSettingJwtHeader: true,
             }),
-            oauthProvider({
+            sessionOnly ? sessionProvider : oauthProvider({
+                ...providerDefaults,
                 extensions: [policy.extension, apiAccessClaims(env)],
-                loginPage: '/en-us/login',
-                consentPage: '/en-us/consent',
                 selectAccount: {
                     page: '/en-us/select-account',
                     shouldRedirect: async ({ headers }) => (await browserAccounts(env, headers)).filter((account) => account.status === 'active').length > 1,
                 },
-                scopes: ['openid', 'profile', 'email', 'offline_access', ...managementScopes, ...businessScopes],
-                enforcePerClientResources: true,
-                grantTypes: ['authorization_code', 'refresh_token', 'client_credentials'],
-                m2mAccessTokenExpiresIn: 300,
-                allowDynamicClientRegistration: false,
-                allowUnauthenticatedClientRegistration: false,
-                clientReference: () => 'loginflare',
+                scopes: [...providerDefaults.scopes, ...businessScopes],
                 clientPrivileges: async ({ user, session, action, clientId }) => {
                     if (!management) return user?.role === 'admin' && !user.banned && user.emailVerified;
                     if (!user || !session || user.id !== management.userId || session.id !== management.sessionId
