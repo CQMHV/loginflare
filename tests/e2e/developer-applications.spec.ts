@@ -236,7 +236,7 @@ test('isolates developer applications and prevents an owner from lifting adminis
 });
 
 for (const chinese of [false, true]) {
-    test(`explains invalid application callbacks beside the field and creates after correction in ${chinese ? 'zh-cn' : 'en-us'}`, async ({ page, context }) => {
+    test(`explains invalid application callbacks beside the field and creates after correction in ${chinese ? 'zh-cn' : 'en-us'}`, async ({ page }) => {
         test.setTimeout(90_000);
         const owner = await account();
         if (chinese) await page.setViewportSize({ width: 375, height: 812 });

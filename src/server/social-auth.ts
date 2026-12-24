@@ -6,7 +6,7 @@ import { generateState, parseState, generateIdTokenNonce, handleOAuthUserInfo, l
 import { verifyOAuthQueryParams } from '@better-auth/oauth-provider';
 import { z } from 'zod';
 import type { Env } from './config';
-import { connection, publicProviders, socialIconUrl, type LoadedConnection } from './social-connections';
+import { publicProviders, socialIconUrl, type LoadedConnection } from './social-connections';
 import { buildSocialProvider } from './social-provider';
 import { requireSecurity, securityGuard, type SecurityAuthorization } from './security-proof';
 import { securityPurposes, type ConnectionType, type SecurityPurpose } from '../shared/social';

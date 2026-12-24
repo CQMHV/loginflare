@@ -13,10 +13,10 @@ function PageLoadFailure() {
 
 /** A failed module stays rejected for this document; reload explicitly to retry it. */
 export class PageBoundary extends Component<PropsWithChildren<{ resetKey: string }>, { failed: boolean }> {
-    state = { failed: false };
+    override state = { failed: false };
     static getDerivedStateFromError() { return { failed: true }; }
-    componentDidUpdate(previous: Readonly<PropsWithChildren<{ resetKey: string }>>) {
+    override componentDidUpdate(previous: Readonly<PropsWithChildren<{ resetKey: string }>>) {
         if (this.state.failed && previous.resetKey !== this.props.resetKey) this.setState({ failed: false });
     }
-    render() { return this.state.failed ? <PageLoadFailure /> : this.props.children; }
+    override render() { return this.state.failed ? <PageLoadFailure /> : this.props.children; }
 }

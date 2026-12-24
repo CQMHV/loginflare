@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { applyD1Migrations, reset } from 'cloudflare:test';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cookies, harness, origin, password, recoveryToken, session } from './helpers';
+import { cookies, harness, password, recoveryToken, session } from './helpers';
 import { authenticatorCode } from './totp';
 
 type Client = ReturnType<typeof harness>;
