@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Update Better Auth, Hono, React Router, Vite and Cloudflare tooling for security fixes. Upgrade tests now build each historical Worker with its own locked dependencies.
 - Reduce database round trips and OAuth initialization on paginated browser routes while checking the current session and permissions on every request.
 - Avoid a full session scan when signing in again on a browser with existing accounts. Collect expired, unreferenced business events in small batches with fewer pauses while retaining delivery history and retry rules.
 - Give active expiry queues more of the maintenance budget and yield between backlogged pages so foreground requests can run. Use smaller batches of expired rate-limit keys when the initial checks are slow or the task takes longer to resume between batches. Request limits and expiry times stay the same. Apply `0028_security_proof_session.sql` before promoting this Worker so session deletion can find dependent security proofs by index.

@@ -31,7 +31,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-@better-auth/core@1.7.13
+@better-auth/core@1.7.16
 License: MIT
 LICENSE.md
 The MIT License (MIT)
@@ -57,7 +57,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-@better-auth/drizzle-adapter@1.7.13
+@better-auth/drizzle-adapter@1.7.16
 License: MIT
 LICENSE.md
 The MIT License (MIT)
@@ -83,7 +83,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-@better-auth/kysely-adapter@1.7.13
+@better-auth/kysely-adapter@1.7.16
 License: MIT
 LICENSE.md
 The MIT License (MIT)
@@ -109,7 +109,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-@better-auth/memory-adapter@1.7.13
+@better-auth/memory-adapter@1.7.16
 License: MIT
 LICENSE.md
 The MIT License (MIT)
@@ -135,7 +135,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-@better-auth/mongo-adapter@1.7.13
+@better-auth/mongo-adapter@1.7.16
 License: MIT
 LICENSE.md
 The MIT License (MIT)
@@ -161,7 +161,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-@better-auth/oauth-provider@1.7.13
+@better-auth/oauth-provider@1.7.16
 License: MIT
 LICENSE.md
 The MIT License (MIT)
@@ -187,7 +187,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-@better-auth/passkey@1.7.13
+@better-auth/passkey@1.7.16
 License: MIT
 LICENSE.md
 The MIT License (MIT)
@@ -213,7 +213,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-@better-auth/prisma-adapter@1.7.13
+@better-auth/prisma-adapter@1.7.16
 License: MIT
 LICENSE.md
 The MIT License (MIT)
@@ -239,7 +239,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-@better-auth/telemetry@1.7.13
+@better-auth/telemetry@1.7.16
 License: MIT
 LICENSE.md
 The MIT License (MIT)
@@ -2201,7 +2201,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ========================================================================
-better-auth@1.7.13
+better-auth@1.7.16
 License: MIT
 LICENSE.md
 The MIT License (MIT)
@@ -2227,7 +2227,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-better-call@1.4.4
+better-call@1.4.5
 License: MIT
 LICENSE
 MIT License
@@ -2311,7 +2311,7 @@ SOFTWARE.
 
 
 ========================================================================
-hono@4.13.14
+hono@4.13.26
 License: MIT
 LICENSE
 MIT License
@@ -2772,7 +2772,7 @@ SOFTWARE.
 
 
 ========================================================================
-react-router-dom@7.18.4
+react-router-dom@7.18.5
 License: MIT
 LICENSE.md
 MIT License
@@ -2801,7 +2801,7 @@ SOFTWARE.
 
 
 ========================================================================
-react-router@7.18.4
+react-router@7.18.5
 License: MIT
 LICENSE.md
 MIT License

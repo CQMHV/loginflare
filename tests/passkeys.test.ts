@@ -244,7 +244,7 @@ it('rejects registration against another account even with a copied challenge co
 });
 it('checks the pinned upstream endpoint, schema and ceremony contract before dependency upgrades', async () => {
     const plugin = accountPasskeys(harness().bindings, 'Loginflare');
-    expect(plugin.version).toBe('1.7.13');
+    expect(plugin.version).toBe('1.7.16');
     expect(plugin.endpoints!.verifyPasskeyRegistration.path).toBe('/passkey/verify-registration');
     expect(plugin.endpoints!.verifyPasskeyAuthentication.path).toBe('/passkey/verify-authentication');
     expect(plugin.schema!.passkey.fields.credentialID.required).toBe(true);

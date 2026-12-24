@@ -12,7 +12,7 @@ Apply `0026_passkeys.sql` before this version. It adds the native credential tab
 
 Pending MFA login challenges issued before source binding was introduced must restart sign-in after upgrading. New challenges explicitly retain their passkey or password/provider source in the existing verification store; no additional migration is needed. If the credential is removed while MFA is pending, completion returns HTTP 400 with `PASSKEY_NOT_AVAILABLE`, including final-insert races. A credential already unavailable before verification does not consume a recovery code.
 
-`@better-auth/passkey@1.7.13` matches the locked Better Auth version. The browser helper is `@simplewebauthn/browser@13.3.0`. Both are MIT licensed; notices use the existing license generator. The helper handles serialization without requiring newer browser JSON APIs. Native verification runs in the existing Workers runtime, without a new binding or external verification service.
+`@better-auth/passkey@1.7.16` matches the locked Better Auth version. The browser helper is `@simplewebauthn/browser@13.3.0`. Both are MIT licensed; notices use the existing license generator. The helper handles serialization without requiring newer browser JSON APIs. Native verification runs in the existing Workers runtime, without a new binding or external verification service.
 
 RP ID is exactly the hostname of `AUTH_URL`. The WebAuthn Origin allowlist contains exactly `AUTH_URL`, without wildcard or parent-domain overrides. Use the permanent HTTPS login hostname in production; changing it can invalidate existing credentials. Localhost development is supported. Unsupported browsers retain password/provider login. Authenticators must support discoverable credentials and user verification.
 

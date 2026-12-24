@@ -4,7 +4,7 @@ Google、GitHub、Microsoft、Discord、X、Telegram 和通用 OIDC/OAuth 连接
 
 [English](oauth.md) · [架构说明](architecture.md) · [中文 README](../README.zh-CN.md)
 
-Loginflare 使用 `@better-auth/oauth-provider` 和 Better Auth 1.7.13，让独立 Web 应用使用已有账号登录。协议行为由上游提供；Loginflare 通过正式扩展接口和 D1 约束增加应用管理、本地化同意页面及账号安全策略。
+Loginflare 使用 `@better-auth/oauth-provider` 和 Better Auth 1.7.16，让独立 Web 应用使用已有账号登录。协议行为由上游提供；Loginflare 通过正式扩展接口和 D1 约束增加应用管理、本地化同意页面及账号安全策略。
 
 ## 接入第一个应用
 

@@ -2,7 +2,7 @@
 
 [简体中文](oauth.zh-CN.md) · [Architecture](architecture.md) · [English README](../README.md)
 
-Loginflare uses `@better-auth/oauth-provider` and Better Auth 1.7.13 to let independent Web applications use its accounts. OAuth/OIDC protocol behavior comes from the provider. Loginflare adds application administration, localized consent, and account security policy through supported hooks and D1 constraints.
+Loginflare uses `@better-auth/oauth-provider` and Better Auth 1.7.16 to let independent Web applications use its accounts. OAuth/OIDC protocol behavior comes from the provider. Loginflare adds application administration, localized consent, and account security policy through supported hooks and D1 constraints.
 
 ## Connect your first application
 

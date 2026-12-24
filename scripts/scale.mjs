@@ -28,8 +28,7 @@ const sourceFiles = await readdir(join(root, 'src/server'), { recursive: true })
 const latestSource = Math.max(...await Promise.all(sourceFiles.filter((file) => file.endsWith('.ts')).map(async (file) => (await stat(join(root, 'src/server', file))).mtimeMs)));
 if ((await stat(productionFile)).mtimeMs < latestSource) throw new Error('Build bundle is older than server sources. Run pnpm build before test:scale.');
 const require = createRequire(import.meta.url);
-// Match the runtime already used by Worker integration tests. The separately
-// pinned legacy Miniflare dependency cannot run this project's compatibility date.
+// Use the same Miniflare runtime as the Worker integration tests.
 const runtimeRequire = createRequire(await realpath(resolve(root, 'node_modules/@cloudflare/vitest-plugin/package.json')));
 const { Miniflare, Log, LogLevel, convertV4MiniflareOptions } = runtimeRequire('miniflare');
 const viteRequire = createRequire(require.resolve('vite/package.json'));

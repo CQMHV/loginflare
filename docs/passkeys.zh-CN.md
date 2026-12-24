@@ -12,7 +12,7 @@
 
 升级后，来源绑定引入前签发但尚未完成的 MFA 登录需要重新发起。新 challenge 会在现有验证记录中明确保留通行密钥或密码/提供方来源，无需额外迁移。待完成 MFA 期间删除凭据后，完成请求返回 HTTP 400 和 `PASSKEY_NOT_AVAILABLE`，最终插入竞态也返回该结果。验证开始前已经失效的凭据不会导致恢复码被消耗。
 
-官方 `@better-auth/passkey@1.7.13` 与现有 Better Auth 版本一致。浏览器使用 `@simplewebauthn/browser@13.3.0`，两者均为 MIT 许可证，声明沿用现有脚本生成。浏览器库处理参数及序列化，不依赖较新的浏览器 JSON API。验证复用上游实现，在现有 Workers 运行时执行，无需新绑定或外部验证服务。
+官方 `@better-auth/passkey@1.7.16` 与现有 Better Auth 版本一致。浏览器使用 `@simplewebauthn/browser@13.3.0`，两者均为 MIT 许可证，声明沿用现有脚本生成。浏览器库处理参数及序列化，不依赖较新的浏览器 JSON API。验证复用上游实现，在现有 Workers 运行时执行，无需新绑定或外部验证服务。
 
 RP ID 固定为 `AUTH_URL` 的完整主机名，允许的 WebAuthn Origin 精确等于 `AUTH_URL`，不接受通配或父域覆盖。生产使用永久 HTTPS 登录域名，修改域名可能使既有凭据不可用；本地支持 `localhost`。不支持的浏览器继续使用密码或提供方。认证器须支持可发现凭据及用户验证。
 

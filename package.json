@@ -44,8 +44,8 @@
         "test:upgrade": "node --test scripts/upgrade.test.mjs && node scripts/upgrade-compatibility.mjs"
     },
     "dependencies": {
-        "@better-auth/oauth-provider": "1.7.13",
-        "@better-auth/passkey": "1.7.13",
+        "@better-auth/oauth-provider": "1.7.16",
+        "@better-auth/passkey": "1.7.16",
         "@dnd-kit/dom": "0.5.3",
         "@dnd-kit/react": "0.5.3",
         "@fontsource-variable/noto-sans-sc": "5.3.1",
@@ -56,8 +56,8 @@
         "@simplewebauthn/browser": "13.3.0",
         "@tanstack/react-query": "5.105.0",
         "@xmldom/xmldom": "0.9.12",
-        "better-auth": "1.7.13",
-        "hono": "4.13.14",
+        "better-auth": "1.7.16",
+        "hono": "4.13.26",
         "i18next": "26.5.11",
         "jose": "6.2.13",
         "qrcode.react": "4.2.0",
@@ -65,26 +65,25 @@
         "react-dom": "19.3.1",
         "react-easy-crop": "6.2.4",
         "react-i18next": "17.1.9",
-        "react-router-dom": "7.18.4",
+        "react-router-dom": "7.18.5",
         "zod": "4.6.7"
     },
     "devDependencies": {
-        "@cloudflare/vite-plugin": "1.65.0",
-        "@cloudflare/vitest-plugin": "1.4.8",
-        "@cloudflare/workers-types": "5.20261026.1",
+        "@cloudflare/vite-plugin": "1.67.0",
+        "@cloudflare/vitest-plugin": "1.4.12",
+        "@cloudflare/workers-types": "5.20261101.1",
         "@playwright/test": "1.64.1",
         "@types/node": "26.6.5",
         "@types/react": "19.3.0",
         "@types/react-dom": "19.3.0",
         "@vitejs/plugin-react": "6.1.2",
-        "cf": "1.0.0-beta.22",
-        "miniflare": "4.20260730.0",
+        "cf": "1.0.0-beta.27",
         "oidc-client-ts": "3.5.0",
         "openid-client": "6.8.8",
         "typescript": "7.0.2",
-        "vite": "8.3.5",
+        "vite": "8.3.7",
         "vitest": "5.0.5",
-        "wrangler": "4.152.0"
+        "wrangler": "4.156.1"
     },
     "cloudflare": {
         "bindings": {
