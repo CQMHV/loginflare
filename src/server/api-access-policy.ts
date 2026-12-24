@@ -12,26 +12,26 @@ export async function permittedApiScopes(env: Env, userId: string, clientId: str
     const business = scopes.filter((scope) => !identityScopes.includes(scope));
     if (!apiResources.length) return business.length === 0;
     if (apiResources.length !== 1 || new Set(scopes).size !== scopes.length) return false;
-    const row = await env.DB.prepare(`SELECT r."id" FROM "oauthResource" r JOIN "oauthClientResource" link ON link."resourceId" = r."identifier"
+    const allowed = await env.DB.prepare(`SELECT (
+            SELECT COUNT(DISTINCT p."scope") FROM "apiPermission" p
+            JOIN "apiRolePermission" rp ON rp."permissionId" = p."id" JOIN "apiUserRole" ur ON ur."roleId" = rp."roleId"
+            WHERE p."resourceId" = r."id" AND ur."userId" = u."id" AND p."scope" IN (SELECT value FROM json_each(?))
+        ) AS n FROM "oauthResource" r JOIN "oauthClientResource" link ON link."resourceId" = r."identifier"
         JOIN "oauthClient" client ON client."clientId" = link."clientId" JOIN "user" u ON u."id" = ?
         WHERE r."identifier" = ? AND coalesce(r."disabled", 0) = 0 AND link."clientId" = ? AND client."referenceId" = 'loginflare'
         AND coalesce(client."disabled", 0) = 0 AND u."emailVerified" = 1 AND coalesce(u."banned", 0) = 0`)
-        .bind(userId, apiResources[0], clientId).first<{ id: string }>();
-    if (!row) return false;
-    const allowed = await env.DB.prepare(`SELECT COUNT(DISTINCT p."scope") AS n FROM "apiPermission" p
-        JOIN "apiRolePermission" rp ON rp."permissionId" = p."id" JOIN "apiUserRole" ur ON ur."roleId" = rp."roleId"
-        WHERE p."resourceId" = ? AND ur."userId" = ? AND p."scope" IN (SELECT value FROM json_each(?))`)
-        .bind(row.id, userId, JSON.stringify(business)).first<number>('n');
+        .bind(JSON.stringify(business), userId, apiResources[0], clientId).first<number>('n');
     return allowed === business.length;
 }
 export async function knownApiScopes(env: Env, clientId: string, resources: string[], scopes: string[]): Promise<boolean> {
     const business = scopes.filter((scope) => !identityScopes.includes(scope));
     if (!resources.length) return business.length === 0;
     if (resources.length !== 1) return false;
-    const resource = await env.DB.prepare(`SELECT r."id" FROM "oauthResource" r JOIN "oauthClientResource" link ON link."resourceId" = r."identifier"
-        WHERE r."identifier" = ? AND coalesce(r."disabled", 0) = 0 AND link."clientId" = ?`).bind(resources[0], clientId).first<{ id: string }>();
-    if (!resource) return false;
-    const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM "apiPermission" WHERE "resourceId" = ? AND "scope" IN (SELECT value FROM json_each(?))').bind(resource.id, JSON.stringify(business)).first<number>('n');
+    const count = await env.DB.prepare(`SELECT (
+            SELECT COUNT(*) FROM "apiPermission" p WHERE p."resourceId" = r."id" AND p."scope" IN (SELECT value FROM json_each(?))
+        ) AS n FROM "oauthResource" r JOIN "oauthClientResource" link ON link."resourceId" = r."identifier"
+        WHERE r."identifier" = ? AND coalesce(r."disabled", 0) = 0 AND link."clientId" = ?`)
+        .bind(JSON.stringify(business), resources[0], clientId).first<number>('n');
     return count === business.length;
 }
 async function grantIdentifier(env: Env, input: OAuthClaimExtensionInput): Promise<string | null> {

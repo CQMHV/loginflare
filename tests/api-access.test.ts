@@ -3,6 +3,8 @@ import { applyD1Migrations, createExecutionContext, reset, waitOnExecutionContex
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createLocalJWKSet, decodeJwt, decodeProtectedHeader, jwtVerify } from 'jose';
 import app from '../src/server/index';
+import { knownApiScopes, permittedApiScopes } from '../src/server/api-access-policy';
+import { observeSql } from './observe-sql';
 import { cookies, harness, origin, password, recoveryToken, session } from './helpers';
 import { authenticatorCode } from './totp';
 import { createWorkerApi } from '../examples/worker-api/src/index';
@@ -53,6 +55,29 @@ async function fixture() {
     return { client, adminCookie, cookie, userId, resource, read, write, role, clientId, authentication, clientSecret: registered.clientSecret };
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
+it('checks a resource link and its scopes in one read, including overlapping roles and identity-only grants', async () => {
+    const { client, adminCookie, clientId, userId, role, read, write } = await fixture();
+    const other = await created<Role>(client, adminCookie, '/roles', { name: 'Second reader', permissionIds: [read.id] });
+    const assigned = await client.request(`/api/admin/access/users/${userId}/roles`, { cookie: adminCookie, method: 'PUT', body: { roleIds: [role.id, other.id] } });
+    expect(assigned.status).toBe(200);
+    const { database, queries } = observeSql(env.DB);
+    client.bindings.DB = database;
+    for (const [scopes, known, permitted] of [
+        [['openid'], true, true],
+        [['openid', read.scope], true, true],
+        [[read.scope, write.scope], true, false],
+        [[read.scope, 'orders:unknown'], false, false],
+    ] as const) {
+        queries.length = 0;
+        expect(await knownApiScopes(client.bindings, clientId, [audience], [...scopes])).toBe(known);
+        expect(queries).toHaveLength(1);
+        queries.length = 0;
+        expect(await permittedApiScopes(client.bindings, userId, clientId, [audience], [...scopes])).toBe(permitted);
+        expect(queries).toHaveLength(1);
+    }
+    expect(await knownApiScopes(client.bindings, 'missing', [audience], ['openid'])).toBe(false);
+    expect(await permittedApiScopes(client.bindings, 'missing', clientId, [audience], ['openid'])).toBe(false);
+});
 async function location(response: Response) {
     return new URL(response.headers.get('location') ?? (await response.clone().json<{ url: string }>()).url, origin);
 }
