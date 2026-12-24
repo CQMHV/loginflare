@@ -69,9 +69,15 @@ Authentication and list request boundaries consume persistent rate limits using 
 
 A Cron Trigger invokes expiry maintenance every five minutes on the same Worker, sharing D1 and the private avatar bucket. It needs no Queue, Durable Object, KV namespace or external maintenance service. Each run is limited by batch count and elapsed time and uses expiry indexes with a safety buffer. It processes rate counters, email challenges, native verification records, obsolete avatars, expired sessions/tokens, and eligible OAuth grant policy. Avatar collection checks the native image reference, deletes obsolete R2 objects before their lifecycle rows, and leaves metadata for retry if R2 fails.
 
-Reference checks prevent collection from deleting a refresh token with retained access-token records or a session still referenced by credentials. Grant-policy collection waits until credentials and relevant session lifetime no longer require the policy. This preserves revocation and offline-refresh semantics. Authentication still checks validity on use; expiry does not wait for garbage collection. Cleanup is independent of request latency and can resume after a partial run.
+Reference checks prevent collection from deleting a refresh token with retained access-token records or a session still referenced by credentials. Grant-policy collection waits until credentials and relevant session lifetime no longer require the policy. This preserves revocation and offline-refresh semantics. Authentication checks validity on use. Cleanup runs outside the request path and resumes after a partial run. Foreground requests and maintenance share D1, so measure request latency during backlog recovery as well as during idle periods.
 
 Maintenance emits counts, deferred records, and budget state without credentials. Persistent backlog, repeated failures, or exhausted budgets require operational review; they are not reasons to delete live token or grant-policy rows manually.
+
+Each invocation checks the 16 expiry queues and their stored positions in one statement using indexed existence checks. A queue with work gets one page per round. Drained queues wait until the next invocation. For database-only expiry pages, a [D1 batch](https://developers.cloudflare.com/d1/worker-api/d1-database/) advances the cursor and deletes unreferenced rows in one transaction. Both statements seek from the same starting key. The first inspects the last candidate and one lookahead. Its offset is one less than the current page size, so it skips at most 2,499 entries for rate-limit keys and 999 for other queues, regardless of backlog depth. The second selects a bounded set of row IDs inside SQLite before testing references. This trades a second short index walk for fewer D1 calls and avoids transferring a page of IDs to the Worker and back.
+
+Media still needs a separate read for R2 deletion. Grant policy uses its own removal and deferral checks. Empty grant checks consume no write batch. When a queue has another page and budget remains, the Worker [yields for 1 ms](https://developers.cloudflare.com/workers/runtime-apis/scheduler/) to give foreground requests a turn. Time spent waiting counts toward the same deadline.
+
+The budget is 20 batches or 20 seconds per invocation, with up to four batches reserved for pending account deletions when needed. The five-minute expiry buffer still applies. Each run starts with a limit of 2,500 expired rate-limit keys per page. If account deletion and queue checks together take at least 30 ms, the first page is limited to 1,000. If any existing pause between pages takes at least 30 ms to resume, subsequent rate-limit pages also use the smaller limit. The limit can only decrease within a run. Each new run measures these delays again. They are rough signals of contention. Session and OAuth token pages process up to 1,000 candidates each. Other expiry pages, including R2 cleanup and grant policy, process at most 500. References can keep candidates alive, so these limits describe work attempted. Migration `0028_security_proof_session.sql` indexes the cascading session reference on `securityProof`.
 
 The Cron handler does not delete `userEmail` addresses. An unverified secondary address reserved for more than 24 hours remains subject to the existing targeted, lazy reclaim when that same address is added again. Verified addresses, primary addresses, and account records are outside expiry collection.
 
@@ -132,6 +138,10 @@ Read the full report for hardware, runtime versions, fixture composition, latenc
 三类列表改用有索引的签名游标，仅返回本页条数；用户可按 ID、用户名或主邮箱精准检索，应用按客户端 ID 或完整名称检索。URL 保留游标与检索，详情返回恢复列表位置。原生全量会话与用户列表入口关闭，原生撤销操作保留。
 
 浏览器分页接口复用无状态的 OAuth 插件定义。每次请求都创建独立的认证上下文，通过 Better Auth 联表读取当前会话及用户。
+
+维护任务合并检查 16 个队列和游标，有积压的队列按轮次各处理一页。更新游标时，页内偏移量为当前批量减一，最多跳过 2,499 个限流键或其他队列的 999 条记录，与积压深度无关。每次最多 20 批或 20 秒，保留 5 分钟安全缓冲。会话和 OAuth 令牌每批最多检查 1,000 条，其他过期队列中，限流键单独确定批量，其余每批最多 500 条。队列还有下一页且预算充足时，Worker 会等待 1 毫秒，让前台请求有机会执行。等待计入 20 秒预算。仍被引用的记录继续保留。
+
+每轮按最多 2,500 个过期限流键起步。账号删除处理和队列检查合计耗时达到 30 毫秒时，首批就降至最多 1,000 个。清理任务在批次间主动让出执行时间后，如果等了至少 30 毫秒才恢复，后续限流键也降至每批最多 1,000 个。单轮内批量只减不增，下一轮重新判断。这两种耗时只能粗略反映负载。升级前请核对 [0028 索引迁移](upgrading.zh-CN.md#迁移与自有修改)。
 
 限流通过原子 D1 操作执行，过期验证码、限流与令牌等记录由原 Worker 的有界定时任务清理，不新增 Cloudflare 资源。Cron 不删除用户邮箱；未验证辅助邮箱超过 24 小时后仍仅在再次添加同一地址时按既有规则惰性回收。迁移包含回调元数据和日期预处理及结构检查；更新前备份，恢复演练仅在隔离目录进行。
 
