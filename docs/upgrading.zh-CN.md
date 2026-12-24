@@ -66,6 +66,8 @@ pnpm upgrade:verify --local --state work/upgrade-demo
 
 本地 `apply` 只演练数据库发布，不启动或发布 Worker。完整旧版及新版 Worker 的本地协议验证运行 `pnpm build` 后的 `pnpm test:upgrade`。该测试读取固定 Git 历史，浅克隆须先获取 `release.json` 中的基线提交；发行包不含 Git 历史，历史矩阵应在源码仓库运行。
 
+测试在独立目录里按各历史提交的原始 pnpm 锁文件安装依赖并构建旧版 Worker，安装时禁用生命周期脚本。下载依赖可能需要访问包仓库。测试结束后会清理历史源码目录和它们共用的临时包存储。Worker 测试的出站请求仍由本地拦截。
+
 ## 迁移与自有修改
 
 当前未发布的 Worker 需要先应用 `0028_security_proof_session.sql` 再切换版本。该迁移为 `securityProof.sessionId` 增加索引，加快清理过期会话时的关联检查。账号数据、外键规则及前 27 项迁移保持不变。两个历史基线的 Worker 均已在迁移后的本地数据库通过升级检查。受管实例缺少这项迁移时，新 Worker 的就绪检查会失败，业务请求会被拒绝。

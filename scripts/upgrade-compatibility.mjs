@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -12,27 +12,25 @@ import { release } from './releases.mjs';
 import { verifyUpgradeSchema } from './upgrade-state.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const run = resolve(root, 'work', 'upgrade-compatibility', randomUUID());
+const work = resolve(root, 'work');
+const run = resolve(work, 'upgrade-compatibility', randomUUID());
 mkdirSync(run, { recursive: true });
 function command(binary, args, cwd, extra = {}) {
     const result = spawnSync(binary, args, { cwd, encoding: 'utf8', timeout: 180_000, maxBuffer: 32 * 1024 * 1024,
         env: { ...process.env, WORKERS_CI: '0', LOGINFLARE_CONFIG: 'wrangler.local.jsonc', WRANGLER_SEND_METRICS: 'false',
             WRANGLER_LOG_PATH: resolve(run, 'logs'), WRANGLER_REGISTRY_PATH: resolve(run, 'registry'), MINIFLARE_REGISTRY_PATH: resolve(run, 'registry') }, ...extra });
-    if (result.error || result.status !== 0) throw new Error(`${binary} ${args[0]} failed: ${result.error?.message ?? result.stderr ?? result.stdout}`);
+    if (result.error || result.status !== 0) throw new Error(`${binary} ${args[0]} failed: ${result.error?.message || result.stderr || result.stdout}`);
     return result.stdout;
 }
 const require = createRequire(import.meta.url);
 const wranglerRequire = createRequire(require.resolve('wrangler/package.json'));
 const { Miniflare, Response, convertV4MiniflareOptions } = await import(pathToFileURL(wranglerRequire.resolve('miniflare')).href);
 const { manifest, bundle, online } = loadRelease(root);
-const runtimeDependencies = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')).dependencies;
 const origin = 'https://auth.example.test', password = 'Upgrade-isolated-password-823!';
 const target = { account: 'a'.repeat(32), name: 'compatibility', database: 'isolated-db', avatars: 'isolated-avatars', privateBucket: 'isolated-private' };
 const results = [];
 
-for (const baseline of manifest.upgradeFrom) {
-    const checkout = resolve(run, baseline.id);
-    mkdirSync(checkout);
+async function verifyBaseline(baseline, checkout) {
     const exists = spawnSync('git', ['cat-file', '-e', `${baseline.commit}^{commit}`], { cwd: root, timeout: 15_000 });
     if (exists.error) throw exists.error;
     if (exists.status !== 0) {
@@ -40,11 +38,16 @@ for (const baseline of manifest.upgradeFrom) {
     }
     const archive = command('git', ['archive', baseline.commit], root, { encoding: null });
     command('tar', ['-xf', '-', '-C', checkout], root, { input: archive });
-    const previousDependencies = JSON.parse(readFileSync(resolve(checkout, 'package.json'), 'utf8')).dependencies;
-    for (const [name, version] of Object.entries(previousDependencies)) {
-        assert.equal(runtimeDependencies[name], version, `Historical runtime dependency ${name} differs. Install its pinned dependency tree in isolation before claiming compatibility.`);
+    // Build the historical Worker with its own frozen tree, never the candidate's dependencies.
+    const install = ['install', '--frozen-lockfile', '--ignore-scripts', '--store-dir=../store'];
+    if (process.platform === 'win32') command('cmd.exe', ['/d', '/c', 'pnpm', ...install], checkout);
+    else command('pnpm', install, checkout);
+    const { dependencies, devDependencies } = JSON.parse(readFileSync(resolve(checkout, 'package.json'), 'utf8'));
+    for (const [name, version] of Object.entries({ ...dependencies, ...devDependencies })) {
+        const installed = JSON.parse(readFileSync(resolve(checkout, 'node_modules', name, 'package.json'), 'utf8'));
+        assert.equal(installed.version, version, `Historical dependency ${name} differs from its pin.`);
     }
-    command(process.execPath, [resolve(dirname(require.resolve('vite/package.json')), 'bin/vite.js'), 'build', '--logLevel', 'warn'], checkout);
+    command(process.execPath, [resolve(checkout, 'node_modules/vite/bin/vite.js'), 'build', '--logLevel', 'warn'], checkout);
     const before = buildMigrationBundle(checkout);
     assert.equal(before.migrations.at(-1).name, baseline.through);
     const messages = [];
@@ -149,6 +152,16 @@ export default { fetch(request, env, ctx) { return worker.fetch(request, { ...en
         assert.equal(discovery.issuer, origin + '/api/auth');
         results.push({ baseline: baseline.id, source: baseline.commit, runtime: 'production-bindings-local-only', oldWorkerAfterMigration: 'passed', promotedWorker: 'passed', privateMaterial: 'unchanged', flows: ['password', 'retained-session', 'OIDC-PKCE', 'userinfo', 'refresh', 'readiness'] });
     } finally { await runtime.dispose(); }
+}
+// Keep native tool and SQLite paths short on Windows, separate from retained test results.
+const builds = mkdtempSync(resolve(work, 'upgrade-'));
+try {
+    for (const baseline of manifest.upgradeFrom) {
+        await verifyBaseline(baseline, mkdtempSync(resolve(builds, 'worker-')));
+    }
+} finally {
+    assert.equal(dirname(realpathSync(builds)), realpathSync(work));
+    rmSync(builds, { recursive: true, force: true, maxRetries: 3 });
 }
 writeFileSync(resolve(run, 'results.json'), JSON.stringify(results, null, 4) + '\n');
 console.log(JSON.stringify({ result: 'passed', evidence: resolve(run, 'results.json'), scenarios: results }));

@@ -66,6 +66,8 @@ pnpm upgrade:verify --local --state work/upgrade-demo
 
 Local `apply` exercises database release only: it does not start or publish a Worker. Run `pnpm build` followed by `pnpm test:upgrade` for real old/new Worker protocol tests. The matrix reads immutable Git history; shallow clones must fetch the baseline commits listed in `release.json`. Source archives contain no Git history, so run the historical matrix from a source checkout.
 
+Each historical Worker builds in a separate directory with its original frozen pnpm lockfile and install scripts disabled. The test may need registry access to download these dependencies. It removes the historical checkouts and their shared temporary package store after the run. The Worker tests intercept outbound requests locally.
+
 ## Migrations and Fork changes
 
 The unreleased Worker requires `0028_security_proof_session.sql`. Apply it before promoting the Worker. It adds an index on `securityProof.sessionId` for session expiry and leaves account data, foreign keys and the first 27 migrations unchanged. Both historical Workers passed the local upgrade checks on the migrated database. A managed instance missing the migration fails readiness and rejects business requests from the new Worker.
