@@ -1,9 +1,13 @@
 import { symmetricDecrypt } from 'better-auth/crypto';
 import type { Env } from './config';
 import { checkResolution, publicUrl } from './social-network';
+import { collectExpiryPage, expiryPositions, type ExpiryQueue } from './expiry-page';
 import { webhookSignature, type BusinessEvent, type BusinessEventType } from '../shared/webhooks';
 
 const retention = 7 * 86400_000;
+// Keep individual D1 writes short while allowing up to 20,000 candidates per run.
+const eventBatchLimit = 40;
+const eventTimeLimit = 5_000;
 const delays = [300_000, 1_800_000, 7_200_000, 43_200_000, 86_400_000];
 interface Job { id: string; eventId: string; subscriptionId: string; generation: number; attempts: number; totalAttempts: number; cycle: number; url: string; secret: string; type: BusinessEventType; subjectId: string; data: string; occurredAt: string }
 class DeliveryError extends Error { constructor(readonly code: string, readonly httpStatus?: number) { super(code); } }
@@ -44,6 +48,12 @@ async function send(env: Env, job: Job, lease: string): Promise<number> {
     return response.status;
 }
 
+function saveCursor(db: D1Database, name: string, timestamp?: string | number, id?: string) {
+    return db.prepare(`INSERT INTO "maintenanceCursor" ("tableName","expiresAt","id") VALUES (?,?,?)
+        ON CONFLICT ("tableName") DO UPDATE SET "expiresAt" = excluded."expiresAt", "id" = excluded."id"`)
+        .bind(name, String(timestamp ?? ''), id ?? '');
+}
+
 /** At-least-once delivery. A lost completion write keeps the lease for safe recovery. */
 export async function deliverWebhooks(env: Env, options: { maximum?: number; now?: number } = {}) {
     const started = Date.now(), now = () => options.now ?? Date.now();
@@ -59,7 +69,7 @@ export async function deliverWebhooks(env: Env, options: { maximum?: number; now
             WHERE d."id" IN (SELECT value FROM json_each(?)) AND d."status" = 'pending' AND d."leaseUntil" <= ? AND NOT ${liveSubscription}`).bind(now(), now() + retention, pageIds, now()),
         env.DB.prepare(`UPDATE "webhookAttempt" SET "outcome" = 'uncertain', "code" = 'SUBSCRIPTION_CHANGED', "completedAt" = ?, "expiresAt" = ? WHERE "deliveryId" IN (SELECT value FROM json_each(?)) AND "outcome" = 'pending' AND EXISTS (SELECT 1 FROM "webhookDelivery" WHERE "id" = "webhookAttempt"."deliveryId" AND "status" = 'cancelled')`).bind(now(), now() + retention, pageIds),
     ]) : null;
-    if (last || cursor?.id) await env.DB.prepare('INSERT INTO "maintenanceCursor" ("tableName","expiresAt","id") VALUES (?,?,?) ON CONFLICT ("tableName") DO UPDATE SET "expiresAt" = excluded."expiresAt", "id" = excluded."id"').bind('webhook-cancellation', last?.createdAt ?? '', last?.id ?? '').run();
+    if (last || cursor?.id) await saveCursor(env.DB, 'webhook-cancellation', last?.createdAt, last?.id).run();
     while (attempted < (options.maximum ?? 3) && Date.now() - started < 20_000) {
         const lease = crypto.randomUUID(), time = now();
         const candidate = await env.DB.prepare(`SELECT coalesce(
@@ -97,19 +107,43 @@ export async function deliverWebhooks(env: Env, options: { maximum?: number; now
     return { attempted, cancelled: cancelled?.[0]?.meta.changes ?? 0 };
 }
 
-/** Children first; bounded pages prevent large history cascades. Pending jobs never expire. */
-export async function collectWebhookHistory(env: Pick<Env, 'DB'>, now = Date.now()) {
-    for (const table of ['webhookAttempt', 'webhookDelivery', 'businessEvent'] as const) {
-        const name = 'webhook-history:' + table;
-        const cursor = await env.DB.prepare('SELECT "expiresAt", "id" FROM "maintenanceCursor" WHERE "tableName" = ?').bind(name).first<{ expiresAt: string; id: string }>();
-        const page = await env.DB.prepare(`SELECT "id","expiresAt" FROM "${table}" WHERE "expiresAt" <= ? ${cursor?.id ? 'AND ("expiresAt","id") > (?,?)' : ''} ORDER BY "expiresAt","id" LIMIT 100`)
-            .bind(now, ...(cursor?.id ? [Number(cursor.expiresAt), cursor.id] : [])).all<{ id: string; expiresAt: number }>();
+/** Children first. Pending jobs never expire, and events can outlive their own retention while referenced. */
+export async function collectWebhookHistory(env: Pick<Env, 'DB'>, now = Date.now(), clock = Date.now) {
+    const tables = ['webhookAttempt', 'webhookDelivery', 'businessEvent'] as const;
+    const cursors = await expiryPositions(env.DB, tables.map((table) => ({ table, cutoff: now })), 'webhook-history:');
+    for (const table of tables) {
+        const cursor = cursors.get(table);
+        if (!cursor) continue;
+        if (!cursor.due) {
+            await saveCursor(env.DB, cursor.name).run();
+            continue;
+        }
+        if (table === 'businessEvent') {
+            // User writes create events even without subscriptions. Give unreferenced
+            // events a separate budget without increasing the visible delivery/attempt pages.
+            const queue: ExpiryQueue = { table, cutoff: now, size: 500,
+                guard: 'AND NOT EXISTS (SELECT 1 FROM "webhookDelivery" WHERE "eventId" = "businessEvent"."id")' };
+            const deadline = clock() + eventTimeLimit;
+            for (let batch = 1; batch <= eventBatchLimit && clock() < deadline; batch++) {
+                const { hasMore, deleted } = await collectExpiryPage(env.DB, queue, cursor);
+                if (!hasMore || batch === eventBatchLimit || clock() >= deadline) break;
+                // Allow at most two consecutive writes between explicit yields.
+                // Always yield after a page on which every event was protected.
+                if (!deleted || batch % 2 !== 0) await scheduler.wait(1);
+            }
+            continue;
+        }
+        const page = await env.DB.prepare(`SELECT "id","expiresAt" FROM "${table}" WHERE "expiresAt" <= ? ${cursor.id ? 'AND ("expiresAt","id") > (?,?)' : ''} ORDER BY "expiresAt","id" LIMIT 100`)
+            .bind(now, ...(cursor.id ? [Number(cursor.expiresAt), cursor.id] : [])).all<{ id: string; expiresAt: number }>();
         const last = page.results.at(-1);
-        const children = table === 'webhookDelivery' ? ' AND NOT EXISTS (SELECT 1 FROM "webhookAttempt" WHERE "deliveryId" = "webhookDelivery"."id")'
-            : table === 'businessEvent' ? ' AND NOT EXISTS (SELECT 1 FROM "webhookDelivery" WHERE "eventId" = "businessEvent"."id")' : '';
-        if (last || cursor?.id) await env.DB.batch([
+        if (!last) {
+            if (cursor.id) await saveCursor(env.DB, cursor.name).run();
+            continue;
+        }
+        const children = table === 'webhookDelivery' ? ' AND NOT EXISTS (SELECT 1 FROM "webhookAttempt" WHERE "deliveryId" = "webhookDelivery"."id")' : '';
+        await env.DB.batch([
             env.DB.prepare(`DELETE FROM "${table}" WHERE "id" IN (SELECT value FROM json_each(?)) AND "expiresAt" <= ?${children}`).bind(JSON.stringify(page.results.map((row) => row.id)), now),
-            env.DB.prepare('INSERT INTO "maintenanceCursor" ("tableName","expiresAt","id") VALUES (?,?,?) ON CONFLICT ("tableName") DO UPDATE SET "expiresAt" = excluded."expiresAt", "id" = excluded."id"').bind(name, String(last?.expiresAt ?? ''), last?.id ?? ''),
+            saveCursor(env.DB, cursor.name, last.expiresAt, last.id),
         ]);
     }
 }

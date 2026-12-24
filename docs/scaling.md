@@ -79,6 +79,8 @@ Media still needs a separate read for R2 deletion. Grant policy uses its own rem
 
 The budget is 20 batches or 20 seconds per invocation, with up to four batches reserved for pending account deletions when needed. The five-minute expiry buffer still applies. Each run starts with a limit of 2,500 expired rate-limit keys per page. If account deletion and queue checks together take at least 30 ms, the first page is limited to 1,000. If any existing pause between pages takes at least 30 ms to resume, subsequent rate-limit pages also use the smaller limit. The limit can only decrease within a run. Each new run measures these delays again. They are rough signals of contention. Session and OAuth token pages process up to 1,000 candidates each. Other expiry pages, including R2 cleanup and grant policy, process at most 500. References can keep candidates alive, so these limits describe work attempted. Migration `0028_security_proof_session.sql` indexes the cascading session reference on `securityProof`.
 
+After credential maintenance and webhook delivery, [webhook history cleanup](webhooks.md) runs separately. Account changes create business events even when there are no subscriptions. The collector checks up to 40 pages of 500 expired events within a five-second budget. Small transactions limit contention with foreground reads. While more work remains, the collector yields after the first page and every other page thereafter. It also yields after any page where references prevented all deletions. Every event still referenced by a delivery is preserved. The time limits are checked before starting more work. An in-flight transaction can finish after its deadline.
+
 The Cron handler does not delete `userEmail` addresses. An unverified secondary address reserved for more than 24 hours remains subject to the existing targeted, lazy reclaim when that same address is added again. Verified addresses, primary addresses, and account records are outside expiry collection.
 
 ## Schema and recovery gate
@@ -142,6 +144,8 @@ Read the full report for hardware, runtime versions, fixture composition, latenc
 维护任务合并检查 16 个队列和游标，有积压的队列按轮次各处理一页。更新游标时，页内偏移量为当前批量减一，最多跳过 2,499 个限流键或其他队列的 999 条记录，与积压深度无关。每次最多 20 批或 20 秒，保留 5 分钟安全缓冲。会话和 OAuth 令牌每批最多检查 1,000 条，其他过期队列中，限流键单独确定批量，其余每批最多 500 条。队列还有下一页且预算充足时，Worker 会等待 1 毫秒，让前台请求有机会执行。等待计入 20 秒预算。仍被引用的记录继续保留。
 
 每轮按最多 2,500 个过期限流键起步。账号删除处理和队列检查合计耗时达到 30 毫秒时，首批就降至最多 1,000 个。清理任务在批次间主动让出执行时间后，如果等了至少 30 毫秒才恢复，后续限流键也降至每批最多 1,000 个。单轮内批量只减不增，下一轮重新判断。这两种耗时只能粗略反映负载。升级前请核对 [0028 索引迁移](upgrading.zh-CN.md#迁移与自有修改)。
+
+即使没有订阅，账号变更也会产生业务事件。每次 Cron 在凭据维护和投递后单独[清理历史记录](webhooks.zh-CN.md)。过期业务事件每页最多检查 500 条，每次最多 40 页，达到 5 秒后不再启动下一页。若还有下一页且预算充足，清理器在奇数页后主动等待。整页事件都有投递记录引用时也会等待。已经提交给 D1 的批次可能在预算到期后才完成。前台和后台共享 D1，评估延迟时也应覆盖清理积压期间的请求。
 
 限流通过原子 D1 操作执行，过期验证码、限流与令牌等记录由原 Worker 的有界定时任务清理，不新增 Cloudflare 资源。Cron 不删除用户邮箱；未验证辅助邮箱超过 24 小时后仍仅在再次添加同一地址时按既有规则惰性回收。迁移包含回调元数据和日期预处理及结构检查；更新前备份，恢复演练仅在隔离目录进行。
 

@@ -7,6 +7,7 @@ import { deliverWebhooks, collectWebhookHistory } from '../src/server/webhook-de
 import { businessEventTypes, verifyWebhook } from '../src/shared/webhooks';
 import { harness, session, origin, addVerifiedEmail } from './helpers';
 import { interceptSql } from './sql-race';
+import { observeSql } from './observe-sql';
 import worker from '../src/server/index';
 
 vi.mock('node:dns/promises', () => ({ resolve4: vi.fn(), resolve6: vi.fn() }));
@@ -207,6 +208,18 @@ it('pages long configurations using small scope-bound cursors without including 
     expect(next.status).toBe(200); expect((await next.json<{ items: { id: string }[] }>()).items[0]!.id).not.toBe(first.items[0]!.id);
     expect((await f.client.request('/api/admin/webhooks/deliveries?limit=1&cursor=' + encodeURIComponent(first.pageInfo.nextCursor), { cookie: f.cookie })).status).toBe(400);
 });
+it('reads history cursors together and rewinds exhausted pages without empty deletes', async () => {
+    const names = ['webhook-history:webhookAttempt', 'webhook-history:webhookDelivery', 'webhook-history:businessEvent'];
+    await env.DB.batch(names.map((name) => env.DB.prepare('INSERT INTO "maintenanceCursor" ("tableName", "expiresAt", "id") VALUES (?, ?, ?)')
+        .bind(name, '123', 'last')));
+    const meter = observeSql(env.DB);
+    await collectWebhookHistory({ DB: meter.database });
+    expect(meter.queries.filter((query) => query.includes('JOIN "maintenanceCursor"'))).toHaveLength(1);
+    expect(meter.queries.some((query) => query.includes('DELETE FROM'))).toBe(false);
+    const cursors = await env.DB.prepare('SELECT "id", "expiresAt" FROM "maintenanceCursor" WHERE "tableName" LIKE ?').bind('webhook-history:%').all();
+    expect(cursors.results).toEqual(names.map(() => ({ id: '', expiresAt: '' })));
+});
+
 it('advances history scans past more than a page of referenced pending events', async () => {
     const id = await subscription(['user.created']);
     await env.DB.batch(Array.from({ length: 101 }, () => insertUser()));
@@ -215,6 +228,70 @@ it('advances history scans past more than a page of referenced pending events', 
     await collectWebhookHistory(env, future); await collectWebhookHistory(env, future);
     expect(await env.DB.prepare('SELECT count(*) n FROM businessEvent WHERE subjectId = ?').bind(unreferenced).first('n')).toBe(0);
     expect(await env.DB.prepare('SELECT count(*) n FROM businessEvent').first('n')).toBe(101);
+});
+async function eventHistory(count: number, expiresAt: number) {
+    await env.DB.prepare(`INSERT INTO "businessEvent" ("id","type","subjectId","data","createdAt","expiresAt")
+        SELECT printf('history-%06d', value), 'user.created', 'subject', '{}', ?, ?
+        FROM json_each(?)`).bind(new Date(expiresAt - 7 * 86400_000).toISOString(), expiresAt,
+        JSON.stringify(Array.from({ length: count }, (_, index) => index))).run();
+}
+
+it('collects only one hundred expired attempts and deliveries before their unreferenced events', async () => {
+    const now = Date.now();
+    await subscription(['user.created']);
+    await eventHistory(102, now);
+    await env.DB.batch([
+        env.DB.prepare(`UPDATE webhookDelivery SET status = 'succeeded', completedAt = ?, expiresAt = ?`).bind(now - 7 * 86400_000, now),
+        env.DB.prepare(`INSERT INTO webhookAttempt (id,deliveryId,number,cycle,outcome,createdAt,completedAt,expiresAt)
+            SELECT 'attempt-' || id, id, 1, 0, 'succeeded', createdAt, completedAt, expiresAt FROM webhookDelivery`),
+    ]);
+    for (const remaining of [2, 0]) {
+        await collectWebhookHistory(env, now);
+        for (const table of ['webhookAttempt', 'webhookDelivery', 'businessEvent']) {
+            expect(await env.DB.prepare(`SELECT count(*) n FROM "${table}"`).first('n'), table).toBe(remaining);
+        }
+    }
+});
+
+it('checks at most 40 pages of 500 tied event expiries while leaving unexpired events intact', async () => {
+    const now = Date.now();
+    await eventHistory(20_001, now);
+    await event();
+    const meter = observeSql(env.DB);
+    const pause = vi.spyOn(scheduler, 'wait').mockResolvedValue(undefined);
+    try {
+        await collectWebhookHistory({ DB: meter.database }, now, () => 0);
+        expect(pause).toHaveBeenCalledTimes(20);
+    } finally { pause.mockRestore(); }
+    const remaining = () => env.DB.prepare('SELECT id FROM businessEvent WHERE expiresAt <= ? LIMIT 2').bind(now).all();
+    expect((await remaining()).results).toEqual([{ id: 'history-020000' }]);
+    expect(meter.queries.filter((sql) => sql.includes('DELETE FROM "businessEvent"'))).toHaveLength(40);
+    await collectWebhookHistory(env, now);
+    expect((await remaining()).results).toEqual([]);
+    expect(await env.DB.prepare('SELECT count(*) n FROM businessEvent WHERE expiresAt > ?').bind(now).first('n')).toBe(1);
+    expect(await env.DB.prepare('SELECT id FROM maintenanceCursor WHERE tableName = ?').bind('webhook-history:businessEvent').first('id')).toBe('');
+});
+
+it.each([0, 500])('yields at a fully protected page after clearing %i events and resumes without deleting pending deliveries', async (prior) => {
+    const now = Date.now();
+    const subscriptionId = await subscription(['user.created']);
+    const historyId = (index: number) => 'history-' + String(index).padStart(6, '0');
+    await eventHistory(prior + 1_001, now);
+    await env.DB.prepare('DELETE FROM webhookDelivery WHERE eventId < ? OR eventId = ?')
+        .bind(historyId(prior), historyId(prior + 1_000)).run();
+    let elapsed = 0, waits = 0;
+    const pause = vi.spyOn(scheduler, 'wait').mockImplementation(async () => {
+        if (++waits > prior / 500) elapsed = 5_000;
+    });
+    try {
+        await collectWebhookHistory(env, now, () => elapsed);
+        expect(pause).toHaveBeenCalledTimes(prior / 500 + 1);
+        expect(await env.DB.prepare('SELECT id FROM maintenanceCursor WHERE tableName = ?').bind('webhook-history:businessEvent').first('id')).toBe(historyId(prior + 499));
+        expect(await env.DB.prepare('SELECT count(*) n FROM businessEvent').first('n')).toBe(1_001);
+    } finally { pause.mockRestore(); }
+    await collectWebhookHistory(env, now);
+    expect(await env.DB.prepare('SELECT count(*) n FROM businessEvent').first('n')).toBe(1_000);
+    expect(await env.DB.prepare('SELECT count(*) n FROM webhookDelivery WHERE subscriptionId = ? AND status = ?').bind(subscriptionId, 'pending').first('n')).toBe(1_000);
 });
 it('returns the native profile response while its receiver is still waiting', async () => {
     const f = await admin(); await subscription(['user.updated']);
