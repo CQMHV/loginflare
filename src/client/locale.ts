@@ -2,6 +2,15 @@ import { defaultLocale, isLocale, locales, pathToLocale, type Locale } from '../
 
 const preferenceKey = 'loginflare.locale';
 
+export function createDateFormatter(locale: Locale) {
+    const formatter = new Intl.DateTimeFormat(locale, { dateStyle: 'medium' });
+    return (value?: string) => {
+        if (!value) return undefined;
+        const date = new Date(value);
+        return Number.isNaN(date.getTime()) ? undefined : formatter.format(date);
+    };
+}
+
 export function savePreference(locale: Locale) {
     try {
         localStorage.setItem(preferenceKey, locale);

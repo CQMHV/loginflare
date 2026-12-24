@@ -13,7 +13,7 @@ import { Button, ButtonLink, Checkbox, ConfirmationDialog, Divider, List, ListIt
 import { setThemePreference, useTheme, type ThemePreference } from './theme';
 import { oauthSearch, providerRequest, withOAuthSearch } from './oauth';
 import { CursorRecovery, listParameters, listPath, pageParameters, PageNavigation, type CursorPage } from './pagination';
-import { resolveLocale, savePreference } from './locale';
+import { createDateFormatter, resolveLocale, savePreference } from './locale';
 import { ConnectionNotice, DataProvider, DataScope, ResourceFeedback, useConfiguration, useDataActions, useIdentity, useResource } from './data';
 import { PageStateProvider, useClearSecrets, usePageDraft } from './page-state';
 import { PageBoundary } from './PageBoundary';
@@ -724,6 +724,7 @@ function PageHeading({ title, description, children }: PropsWithChildren<{ title
 
 function ProfilePage() {
     const { identity, locale } = useApp();
+    const formatDate = createDateFormatter(locale);
     const identityQuery = useIdentity();
     const { t } = useTranslation();
     const [draft, setDraft, clearDraft] = usePageDraft<{ name?: string; username?: string }>('profile');
@@ -754,7 +755,7 @@ function ProfilePage() {
                 <TextField label={t('username')} name="username" autoComplete="username" value={username} onValueChange={(username) => setDraft({ ...draft, username })} placeholder={t('usernamePlaceholder')} minLength={3} maxLength={30} pattern="[a-zA-Z0-9_.]+" supportingText={`${t('usernameHint')}${identity?.user.username ? '' : ` ${t('usernameNotSetHint')}`}`} required={!!identity?.user.username} />
                 <div className="form-footer">{draft && <Button className="text-button" onClick={() => setDraft(undefined)}>{t('discardDraft')}</Button>}<Button className="primary" type="submit" busy={busy}>{t('save')}</Button></div>
             </form>
-            <dl className="account-metadata"><div><dt>{t('memberSince')}</dt><dd>{formatDate(identity?.user.createdAt, locale)}</dd></div><div><dt>{t('accountId')}</dt><dd><code>{identity?.user.id}</code></dd></div></dl>
+            <dl className="account-metadata"><div><dt>{t('memberSince')}</dt><dd>{formatDate(identity?.user.createdAt) ?? '—'}</dd></div><div><dt>{t('accountId')}</dt><dd><code>{identity?.user.id}</code></dd></div></dl>
         </div></section>
         <section className="card"><div className="card-heading"><h2>{t('preferences')}</h2><p>{t('preferencesDescription')}</p></div><List className="preference-list" label={t('preferences')}><ListItem headline={t('language')} end={<LanguageSwitcher />} /></List></section>
     </>;
@@ -807,12 +808,6 @@ function SecurityPage() {
         <SocialSettings /><MfaSettings enabled={!!identity?.user.twoFactorEnabled} refresh={refresh} /><Passkeys /><AccountDeletion /></>}</>;
 }
 
-function formatDate(value: string | undefined, locale: Locale): string {
-    if (!value) return '—';
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? '—' : new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(date);
-}
-
 function deviceName(agent?: string | null): string {
     if (!agent) return '';
     const browser = /Edg\//.test(agent) ? 'Edge' : /Firefox\//.test(agent) ? 'Firefox' : /Chrome\//.test(agent) ? 'Chrome' : /Safari\//.test(agent) ? 'Safari' : '';
@@ -822,6 +817,7 @@ function deviceName(agent?: string | null): string {
 
 function SessionsPage() {
     const { identity, locale, refresh } = useApp();
+    const formatDate = createDateFormatter(locale);
     const { t } = useTranslation();
     const [parameters, setParameters] = useSearchParams();
     const cursor = parameters.get('cursor');
@@ -856,7 +852,7 @@ function SessionsPage() {
             {index > 0 && <Divider />}
             <ListItem className="session-row" start={<span className="session-icon"><Icon name="sessions" size={25} /></span>}
                 headline={<div className="session-headline"><strong>{deviceName(session.userAgent) || t('unknownDevice')}</strong>{session.id === identity?.session.id && <span className="badge current">{t('currentSession')}</span>}</div>}
-                supportingText={<div className="session-description"><p>{session.ipAddress || t('unknownIp')}</p><small>{t('signedIn')} {formatDate(session.createdAt, locale)} <span>·</span> {t('expires')} {formatDate(session.expiresAt, locale)}</small><Button className="text-button danger" busy={busy} onClick={() => { void revoke(session); }}>{t('revoke')}</Button></div>}
+                supportingText={<div className="session-description"><p>{session.ipAddress || t('unknownIp')}</p><small>{t('signedIn')} {formatDate(session.createdAt) ?? '—'} <span>·</span> {t('expires')} {formatDate(session.expiresAt) ?? '—'}</small><Button className="text-button danger" busy={busy} onClick={() => { void revoke(session); }}>{t('revoke')}</Button></div>}
             />
         </Fragment>)}</List>}
         {data && <PageNavigation pageInfo={data.pageInfo} count={data.items.length} cursor={cursor} onNavigate={navigatePage} />}
@@ -870,6 +866,7 @@ function UserStatus({ user }: { user: User }) {
 
 function UsersPage() {
     const { locale } = useApp();
+    const formatDate = createDateFormatter(locale);
     const { t } = useTranslation();
     const location = useLocation();
     const [parameters, setParameters] = useSearchParams();
@@ -892,7 +889,7 @@ function UsersPage() {
     const userPath = (id: string) => listPath(localizedPath(locale, 'admin/users/detail'), location.search, { id });
     return <><PageHeading title={t('usersTitle')} description={t('usersDescription')} />{userQuery.error && <CursorRecovery cursor={cursor} onReset={() => navigatePage(null)} />}<section className="card user-table-card"><form className="search-bar" onSubmit={(event) => { event.preventDefault(); const value = query.trim(); setSearchDraft(undefined); setParameters(value ? { lookupField: field, lookupValue: value } : {}); }}><div className="search-field"><Select label={t('lookupField')} value={field} options={[{ value: 'email', label: t('email') }, { value: 'username', label: t('username') }, { value: 'id', label: t('accountId') }]} onChange={setField} /></div><div className="search-input"><TextField label={t('searchUsers')} value={query} onValueChange={setQuery} maxLength={254} supportingText={t('lookupHints.' + field, { defaultValue: t('exactLookupHint') })} /></div><Button className="secondary" type="submit">{t('search')}</Button><SearchReset onReset={() => { setSearchDraft(undefined); setParameters({}); }} /></form>
         <ResourceFeedback query={userQuery} />
-        {data && <><div className="table-scroll"><table><thead><tr><th>{t('userColumn')}</th><th>{t('status')}</th><th>{t('role')}</th><th>{t('joined')}</th><th><span className="sr-only">{t('userDetails')}</span></th></tr></thead><tbody>{data.items.map((user) => <tr key={user.id}><td><Link className="table-user" to={userPath(user.id)}><Avatar name={user.name} image={user.image} className="table-avatar" /><span><strong>{user.name}</strong><small>{user.email}</small></span></Link></td><td><UserStatus user={user} /></td><td><span className="role-label">{t(user.role === 'admin' ? 'admin' : 'user')}</span></td><td className="muted">{formatDate(user.createdAt, locale)}</td><td><ButtonLink variant="icon" to={userPath(user.id)} aria-label={`${t('userDetails')}: ${user.email}`}><Icon name="arrow" size={18} /></ButtonLink></td></tr>)}</tbody></table>{data.items.length === 0 && <EmptyList message={t('usersEmpty')} />}</div><PageNavigation pageInfo={data.pageInfo} count={data.items.length} cursor={cursor} onNavigate={navigatePage} /></>}
+        {data && <><div className="table-scroll"><table><thead><tr><th>{t('userColumn')}</th><th>{t('status')}</th><th>{t('role')}</th><th>{t('joined')}</th><th><span className="sr-only">{t('userDetails')}</span></th></tr></thead><tbody>{data.items.map((user) => <tr key={user.id}><td><Link className="table-user" to={userPath(user.id)}><Avatar name={user.name} image={user.image} className="table-avatar" /><span><strong>{user.name}</strong><small>{user.email}</small></span></Link></td><td><UserStatus user={user} /></td><td><span className="role-label">{t(user.role === 'admin' ? 'admin' : 'user')}</span></td><td className="muted">{formatDate(user.createdAt) ?? '—'}</td><td><ButtonLink variant="icon" to={userPath(user.id)} aria-label={`${t('userDetails')}: ${user.email}`}><Icon name="arrow" size={18} /></ButtonLink></td></tr>)}</tbody></table>{data.items.length === 0 && <EmptyList message={t('usersEmpty')} />}</div><PageNavigation pageInfo={data.pageInfo} count={data.items.length} cursor={cursor} onNavigate={navigatePage} /></>}
     </section></>;
 }
 
@@ -900,6 +897,7 @@ function UserDetailPage() {
     const location = useLocation();
     const userId = new URLSearchParams(location.search).get('id') ?? '';
     const { locale } = useApp();
+    const formatDate = createDateFormatter(locale);
     const { t } = useTranslation();
     const userQuery = useResource<User>('user', `/api/auth/admin/get-user?${new URLSearchParams({ id: userId })}`, userId);
     const user = userQuery.data;
@@ -921,7 +919,7 @@ function UserDetailPage() {
         finally { setBusy(false); }
     }
     return <>{confirmation && <ConfirmationDialog title={t(confirmation === 'ban-user' ? 'suspend' : 'revokeAll')} description={t(confirmation === 'ban-user' ? 'confirmSuspend' : 'confirmRevoke')} cancelLabel={t('cancel')} confirmLabel={t('confirm')} busy={busy} error={<ErrorNotice code={error} />} onCancel={() => { setConfirmation(undefined); setError(undefined); }} onConfirm={() => { void action(confirmation, true); }} />}<ButtonLink variant="text" className="detail-back" to={listPath(localizedPath(locale, 'admin/users'), location.search)}><Icon name="back" size={15} />{t('backToUsers')}</ButtonLink><PageHeading title={t('userDetails')} description={user?.email ?? ''}>{user && <Avatar name={user.name} image={user.image} className="profile-avatar" />}</PageHeading><ResourceFeedback query={userQuery} />{user && <>
-        <section className="card"><div className="card-body user-detail-grid"><div><small>{t('name')}</small><strong>{user.name}</strong></div><div><small>{t('email')}</small><strong>{user.email}</strong></div><div><small>{t('status')}</small><UserStatus user={user} /></div><div><small>{t('role')}</small><strong>{t(user.role === 'admin' ? 'admin' : 'user')}</strong></div><div><small>{t('joined')}</small><strong>{formatDate(user.createdAt, locale)}</strong></div><div><small>{t('emailVerification')}</small><strong>{t(user.emailVerified ? 'verified' : 'unverified')}</strong></div><div className="full-width"><small>{t('accountId')}</small><code>{user.id}</code></div>{user.banReason && <div className="full-width"><small>{t('reason')}</small><strong>{user.banReason}</strong></div>}</div></section>
+        <section className="card"><div className="card-body user-detail-grid"><div><small>{t('name')}</small><strong>{user.name}</strong></div><div><small>{t('email')}</small><strong>{user.email}</strong></div><div><small>{t('status')}</small><UserStatus user={user} /></div><div><small>{t('role')}</small><strong>{t(user.role === 'admin' ? 'admin' : 'user')}</strong></div><div><small>{t('joined')}</small><strong>{formatDate(user.createdAt) ?? '—'}</strong></div><div><small>{t('emailVerification')}</small><strong>{t(user.emailVerified ? 'verified' : 'unverified')}</strong></div><div className="full-width"><small>{t('accountId')}</small><code>{user.id}</code></div>{user.banReason && <div className="full-width"><small>{t('reason')}</small><strong>{user.banReason}</strong></div>}</div></section>
         <section className="card"><div className="card-heading"><h2>{t('manageUser')}</h2><p>{t('manageUserDescription')}</p></div><div className="card-body">{user.role === 'admin' ? <p className="muted">{t('adminProtected')}</p> : <div className="stack-form">{!confirmation && <ErrorNotice code={error} />}{!user.banned && <TextField label={t('reason')} type="textarea" value={reason} maxLength={500} placeholder={t('reasonPlaceholder')} onValueChange={setReason} />}<div className="action-row"><Button className={user.banned ? 'primary' : 'danger-button'} busy={busy} onClick={() => { void action(user.banned ? 'unban-user' : 'ban-user'); }}>{t(user.banned ? 'restore' : 'suspend')}</Button><Button className="secondary" busy={busy} onClick={() => { void action('revoke-user-sessions'); }}>{t('revokeAll')}</Button></div></div>}</div></section>
         <UserBusinessRoles userId={user.id} locale={locale} />
     </>}</>;

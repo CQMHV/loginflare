@@ -4,6 +4,7 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { localizedPath, type Locale } from '../shared/locales';
 import { applicationCreateSchema, applicationUpdateSchema, applicationFieldErrors, applicationFields, type ApplicationField, type ApplicationFieldErrors } from '../shared/application-validation';
 import { ApiError, fetchJson } from './api';
+import { createDateFormatter } from './locale';
 import { Button, ButtonLink, Checkbox, FormDialog, Select, TextField } from './material';
 import { EmptyList, SearchReset } from './list-feedback';
 import { ErrorNotice, useFeedback } from './feedback';
@@ -119,6 +120,7 @@ function DeveloperApplicationsPage({ locale }: { locale: Locale }) {
 }
 
 function ManagedApplicationsPage({ locale }: { locale: Locale }) {
+    const formatDate = createDateFormatter(locale);
     const { t } = useTranslation();
     const location = useLocation();
     const [parameters, setParameters] = useSearchParams();
@@ -147,7 +149,7 @@ function ManagedApplicationsPage({ locale }: { locale: Locale }) {
             <thead><tr><th>{t('oauth.applicationName')}</th><th>{t('oauth.applicationType')}</th><th>{t('oauth.developer')}</th><th>{t('status')}</th><th>{t('created')}</th></tr></thead>
             <tbody>{data.items.map((application) => <tr key={application.clientId}>
                 <td><Link className="application-name" to={listPath(localizedPath(locale, 'admin/applications/detail'), location.search, { clientId: application.clientId })}>{application.name}</Link><small className="application-id">{application.clientId}</small></td>
-                <td>{t(application.type === 'spa' ? 'oauth.typeSpa' : 'oauth.typeWeb')}</td><td><ApplicationOwner owner={application.owner} locale={locale} /></td><td><Status disabled={application.disabled} adminSuspended={application.adminSuspended} ownerId={application.ownerId} /></td><td className="muted">{application.createdAt && !Number.isNaN(Date.parse(application.createdAt)) ? new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(new Date(application.createdAt)) : '—'}</td>
+                <td>{t(application.type === 'spa' ? 'oauth.typeSpa' : 'oauth.typeWeb')}</td><td><ApplicationOwner owner={application.owner} locale={locale} /></td><td><Status disabled={application.disabled} adminSuspended={application.adminSuspended} ownerId={application.ownerId} /></td><td className="muted">{formatDate(application.createdAt) ?? '—'}</td>
             </tr>)}</tbody>
         </table></div>{data.items.length === 0 && <EmptyList message={t('oauth.managedApplicationsEmpty')} />}<PageNavigation pageInfo={data.pageInfo} count={data.items.length} cursor={cursor} onNavigate={navigatePage} /></>}
         </section>

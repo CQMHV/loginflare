@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 import type { Locale } from '../shared/locales';
 import { fetchJson } from './api';
+import { createDateFormatter } from './locale';
 import { ResourceFeedback, useDataActions, useResource } from './data';
 import { ErrorNotice, useFeedback } from './feedback';
 import { Button, ConfirmationDialog } from './material';
@@ -18,6 +19,7 @@ export interface AuthorizedApplication {
 }
 
 export function AuthorizedApplicationsPage({ locale }: { locale: Locale }) {
+    const formatDate = createDateFormatter(locale);
     const { t } = useTranslation();
     const feedback = useFeedback();
     const actions = useDataActions();
@@ -63,12 +65,12 @@ export function AuthorizedApplicationsPage({ locale }: { locale: Locale }) {
         {query.data && <>
             {query.data.items.length ? <ul className="authorized-application-list" aria-label={t('oauth.authorizedApplicationsTitle')}>
                 {query.data.items.map((application) => {
-                    const date = new Date(application.authorizedAt);
+                    const date = formatDate(application.authorizedAt);
                     return <li className="card authorized-application-card" key={application.clientId}>
                         <div className="authorized-application-heading"><h2>{application.name}</h2>{application.disabled && <span className="badge suspended">{t('oauth.applicationDisabled')}</span>}</div>
                         <div className="authorized-application-permissions"><h3>{t('oauth.authorizedPermissions')}</h3><ul>{application.scopes.map((scope) => <li key={scope}>{t(`oauth.scope_${scope}`, { defaultValue: scope })}</li>)}</ul></div>
                         <div className="authorized-application-footer">
-                            <dl><dt>{t('oauth.authorizedAt')}</dt><dd>{Number.isNaN(date.getTime()) ? '—' : <time dateTime={application.authorizedAt}>{new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(date)}</time>}</dd></dl>
+                            <dl><dt>{t('oauth.authorizedAt')}</dt><dd>{date ? <time dateTime={application.authorizedAt}>{date}</time> : '—'}</dd></dl>
                             <Button className="secondary" disabled={busy} onClick={() => { setError(undefined); setSelected(application); }}>{t('oauth.revokeAuthorization')}</Button>
                         </div>
                     </li>;

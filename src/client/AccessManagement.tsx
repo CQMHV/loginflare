@@ -224,10 +224,24 @@ function AuditDetailDialog({ id, locale, onClose }: { id: string; locale: Locale
 
 export function AuditLogsPage({ locale }: { locale: Locale }) {
     const { t } = useTranslation(), state = useListState('event'), [detail, setDetail] = useState<string>();
+    const timestamps = new Intl.DateTimeFormat(locale, {
+        year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric',
+    });
+    const details = t('access.details');
     const query = useResource<CursorPage<AuditEvent>>('audit', `/api/admin/audit-logs?${state.query}`, `events:${state.query}`);
     return <><div className="page-heading"><div><h1>{t('access.audit')}</h1><p>{t('access.auditDescription')}</p></div></div>
         <section className="card user-table-card"><SearchBar state={state} fields={['event', 'outcome', 'actorUserId', 'actorClientId', 'targetUserId', 'clientId']} label={t('access.searchAudit')} />{query.error && <CursorRecovery cursor={state.cursor} onReset={() => state.navigatePage(null)} />}<ResourceFeedback query={query} />
-            {query.data && <><div className="table-scroll"><table><thead><tr><th>{t('access.timestamp')}</th><th>{t('access.event')}</th><th>{t('access.outcome')}</th><th>{t('access.actor')}</th><th><span className="sr-only">{t('access.details')}</span></th></tr></thead><tbody>{query.data.items.map((item) => <tr key={item.id}><td>{new Date(item.createdAt).toLocaleString(locale)}</td><td>{t(`access.events.${item.event.replaceAll('.', '_')}`, { defaultValue: item.event })}{t(`access.events.${item.event.replaceAll('.', '_')}`, { defaultValue: item.event }) !== item.event && <code className="audit-event-code">{item.event}</code>}</td><td>{t(`access.${item.outcome}`, { defaultValue: item.outcome })}</td><td>{item.actorClientId || item.actorUserId ? <><small className={item.actorClientId ? 'machine-actor-label' : undefined}>{t(item.actorClientId ? 'access.actorClientId' : 'access.actorUserId')}</small><Link to={`${localizedPath(locale, item.actorClientId ? 'admin/machines/applications/detail' : 'admin/users/detail')}?${new URLSearchParams(item.actorClientId ? { clientId: item.actorClientId } : { id: item.actorUserId! })}`}><code className="break-all">{item.actorClientId || item.actorUserId}</code></Link></> : t('access.unattributedActor')}</td><td><Button className="text-button" aria-label={`${t('access.details')}: ${item.event}`} onClick={() => setDetail(item.id)}>{t('access.details')}</Button></td></tr>)}</tbody></table>{!query.data.items.length && <EmptyList message={t('access.noEvents')} />}</div><PageNavigation pageInfo={query.data.pageInfo} count={query.data.items.length} cursor={state.cursor} onNavigate={state.navigatePage} /></>}
+            {query.data && <><div className="table-scroll"><table><thead><tr><th>{t('access.timestamp')}</th><th>{t('access.event')}</th><th>{t('access.outcome')}</th><th>{t('access.actor')}</th><th><span className="sr-only">{details}</span></th></tr></thead><tbody>{query.data.items.map((item) => {
+                const event = t(`access.events.${item.event.replaceAll('.', '_')}`, { defaultValue: item.event });
+                const date = new Date(item.createdAt);
+                return <tr key={item.id}>
+                    <td>{Number.isNaN(date.getTime()) ? date.toString() : timestamps.format(date)}</td>
+                    <td>{event}{event !== item.event && <code className="audit-event-code">{item.event}</code>}</td>
+                    <td>{t(`access.${item.outcome}`, { defaultValue: item.outcome })}</td>
+                    <td>{item.actorClientId || item.actorUserId ? <><small className={item.actorClientId ? 'machine-actor-label' : undefined}>{t(item.actorClientId ? 'access.actorClientId' : 'access.actorUserId')}</small><Link to={`${localizedPath(locale, item.actorClientId ? 'admin/machines/applications/detail' : 'admin/users/detail')}?${new URLSearchParams(item.actorClientId ? { clientId: item.actorClientId } : { id: item.actorUserId! })}`}><code className="break-all">{item.actorClientId || item.actorUserId}</code></Link></> : t('access.unattributedActor')}</td>
+                    <td><Button className="text-button" aria-label={`${details}: ${item.event}`} onClick={() => setDetail(item.id)}>{details}</Button></td>
+                </tr>;
+            })}</tbody></table>{!query.data.items.length && <EmptyList message={t('access.noEvents')} />}</div><PageNavigation pageInfo={query.data.pageInfo} count={query.data.items.length} cursor={state.cursor} onNavigate={state.navigatePage} /></>}
         </section>{detail && <AuditDetailDialog id={detail} locale={locale} onClose={() => setDetail(undefined)} />}
     </>;
 }
