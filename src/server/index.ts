@@ -177,13 +177,11 @@ const headers = {
 } as const;
 const avatarHeaders = secureHeaders({ ...headers, crossOriginResourcePolicy: 'cross-origin', contentSecurityPolicy: { defaultSrc: ["'none'"], sandbox: [] } });
 const brandingHeaders = secureHeaders({ ...headers, crossOriginResourcePolicy: 'cross-origin', contentSecurityPolicy: { defaultSrc: ["'none'"], styleSrc: ["'unsafe-inline'"], sandbox: [] } });
-const publicLogoHeaders = secureHeaders({ ...headers, crossOriginResourcePolicy: 'cross-origin', contentSecurityPolicy: { defaultSrc: ["'none'"], styleSrc: ["'unsafe-inline'"], sandbox: [] } });
 // Native logout uses a browser form and its own document CSP. Send only the
 // origin as Referer so a same-origin form keeps a usable Origin header.
 const logoutHeaders = secureHeaders({ ...headers, referrerPolicy: 'strict-origin' });
 app.use('*', (c, next) => {
-    if (/^\/branding\/logos\/[^/]+$/.test(c.req.path)) return publicLogoHeaders(c, next);
-    if (/^\/social\/icons\/[^/]+$/.test(c.req.path)) return brandingHeaders(c, next);
+    if (/^\/(?:branding\/logos|social\/icons)\/[^/]+$/.test(c.req.path)) return brandingHeaders(c, next);
     if (/^\/avatars\/[^/]+$/.test(c.req.path)) return avatarHeaders(c, next);
     if (c.req.path === '/api/auth/oauth2/end-session' || c.req.path === '/api/auth/oauth2/end-session/confirm') return logoutHeaders(c, next);
     const development = c.env.APP_ENV === 'development';
@@ -298,20 +296,19 @@ app.all('/api/auth/*', async (c) => {
     if (selectedId && !selected) return c.json({ code: 'SOCIAL_CONNECTION_NOT_FOUND' }, 404);
     const auth = createAuth(c.env, delivery, (task) => c.executionCtx.waitUntil(task), selected ?? undefined, undefined, [], (await readBranding(c.env.DB)).name);
     // The native get-session endpoint already validates its own session and user.
-    if (privatePaths.has(path) || path.startsWith('/admin/')) {
+    const adminPath = path.startsWith('/admin/');
+    if (privatePaths.has(path) || adminPath) {
         const identity = await auth.api.getSession({ headers: c.req.raw.headers, query: { disableRefresh: true } });
         if (!identity) return c.json({ code: 'UNAUTHORIZED' }, 401);
-        if (identity) {
-            if (identity.user.banned) return c.json({ code: 'USER_BANNED' }, 403);
-            if (path.startsWith('/admin/')) {
-                if (identity.user.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
-                if (c.req.method === 'POST') {
-                    if (typeof body.userId !== 'string') return c.json({ code: 'INVALID_INPUT' }, 400);
-                    const target = await c.env.DB.prepare('SELECT "role", "deletionRequestedAt" FROM "user" WHERE "id" = ?').bind(body.userId).first<{ role: string | null; deletionRequestedAt: number | null }>();
-                    if (!target) return c.json({ code: 'USER_NOT_FOUND' }, 404);
-                    if (target.role !== 'user') return c.json({ code: 'ADMIN_ACCOUNT_PROTECTED' }, 403);
-                    if (target.deletionRequestedAt !== null) return c.json({ code: 'ACCOUNT_DELETION_PENDING' }, 409);
-                }
+        if (identity.user.banned) return c.json({ code: 'USER_BANNED' }, 403);
+        if (adminPath) {
+            if (identity.user.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+            if (c.req.method === 'POST') {
+                if (typeof body.userId !== 'string') return c.json({ code: 'INVALID_INPUT' }, 400);
+                const target = await c.env.DB.prepare('SELECT "role", "deletionRequestedAt" FROM "user" WHERE "id" = ?').bind(body.userId).first<{ role: string | null; deletionRequestedAt: number | null }>();
+                if (!target) return c.json({ code: 'USER_NOT_FOUND' }, 404);
+                if (target.role !== 'user') return c.json({ code: 'ADMIN_ACCOUNT_PROTECTED' }, 403);
+                if (target.deletionRequestedAt !== null) return c.json({ code: 'ACCOUNT_DELETION_PENDING' }, 409);
             }
         }
     }
@@ -387,9 +384,13 @@ export default {
         headers.set(auditRequestHeader, crypto.randomUUID());
         const response = await dispatch(new Request(request, { headers }), env, ctx, (incoming, scoped, context) =>
             browserRequest(incoming, scoped, async (resolved) => app.fetch(resolved, scoped, context)));
-        if (new URL(request.url).pathname.startsWith('/api/')) response.headers.set('X-Request-ID', headers.get(auditRequestHeader)!);
-        if (new URL(request.url).pathname.startsWith('/api/') && (env.APP_ENV === 'development' || response.status >= 500 || crypto.getRandomValues(new Uint32Array(1))[0]! < 0x1_0000_0000 * 0.01)) {
-            console.log(JSON.stringify({ event: 'http_request', requestId: headers.get(auditRequestHeader), method: request.method, path: logPath(new URL(request.url).pathname), status: response.status, durationMs: Date.now() - started }));
+        const path = new URL(request.url).pathname;
+        if (path.startsWith('/api/')) {
+            const requestId = headers.get(auditRequestHeader)!;
+            response.headers.set('X-Request-ID', requestId);
+            if (env.APP_ENV === 'development' || response.status >= 500 || crypto.getRandomValues(new Uint32Array(1))[0]! < 0x1_0000_0000 * 0.01) {
+                console.log(JSON.stringify({ event: 'http_request', requestId, method: request.method, path: logPath(path), status: response.status, durationMs: Date.now() - started }));
+            }
         }
         return response;
     },
