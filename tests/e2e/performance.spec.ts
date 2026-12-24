@@ -41,8 +41,8 @@ test('loads management code on demand and consolidates a completed browser login
     }
     expect(scripts.some((path) => /\/(AccessManagement|Applications|Machines|Webhooks|BrandingSettings|MfaSettings|Emails)-/.test(path))).toBe(false);
     const coldScriptBytes = (await Promise.all(scriptBodies)).reduce((sum, size) => sum + size, 0);
-    // Keep headroom below the pre-split 1.34 MB login payload.
-    expect(coldScriptBytes).toBeLessThan(1_100_000);
+    // Leave room for normal growth without pulling the full router into login again.
+    expect(coldScriptBytes).toBeLessThan(950_000);
     await page.getByRole('textbox', { name: 'Email or username', exact: true }).fill(username);
     await page.getByRole('textbox', { name: 'Password', exact: true }).fill(password);
     requests.length = 0;

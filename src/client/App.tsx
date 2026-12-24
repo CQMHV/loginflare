@@ -3,18 +3,18 @@ import {
     type FormEvent, type PropsWithChildren,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, Navigate, Outlet, Route, Routes, useLocation, useMatch, useNavigate, useSearchParams } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useMatch, useNavigate, useSearchParams } from 'react-router-dom';
 import { defaultLocale, isLocale, localizedPath, localeToPath, pathToLocale, type Locale } from '../shared/locales';
 import { pagePaths } from '../shared/page-paths';
 import { ApiError, captchaRequest, errorCode, fetchJson, request, type Identity, type Session, type User } from './api';
-import i18n from './i18n';
+import i18n, { i18nReady } from './i18n';
 import { EmptyList, SearchReset } from './list-feedback';
 import { Button, ButtonLink, Checkbox, ConfirmationDialog, Divider, List, ListItem, MenuButton, NavigationLink, Progress, Select, TextField } from './material';
 import { setThemePreference, useTheme, type ThemePreference } from './theme';
 import { oauthSearch, providerRequest, withOAuthSearch } from './oauth';
 import { CursorRecovery, listParameters, listPath, pageParameters, PageNavigation, type CursorPage } from './pagination';
 import { resolveLocale, savePreference } from './locale';
-import { ConnectionNotice, DataScope, ResourceFeedback, useConfiguration, useDataActions, useIdentity, useResource } from './data';
+import { ConnectionNotice, DataProvider, DataScope, ResourceFeedback, useConfiguration, useDataActions, useIdentity, useResource } from './data';
 import { PageStateProvider, useClearSecrets, usePageDraft } from './page-state';
 import { PageBoundary } from './PageBoundary';
 import { Avatar, AvatarEditor } from './Avatar';
@@ -22,7 +22,7 @@ import { ToolbarIcon } from './ToolbarIcon';
 import { BrandingUpdates, useBranding } from './branding';
 import { SocialButtons, SocialCompletion, SocialSettings } from './Social';
 import { SecurityDialog, useSecurity } from './security';
-import { ErrorNotice, useFeedback } from './feedback';
+import { ErrorNotice, FeedbackProvider, useFeedback } from './feedback';
 import { BrowserAccountChooser, BrowserAccountMenu, useBrowserAccounts } from './BrowserAccounts';
 import { cancelBrowserFlow, completeBrowserLogin, ensureBrowserFlow, startBrowserFlow } from './browser-account-actions';
 import { browserContextEvent, browserContextVersion, browserFlowId, browserFlowTargetAccount, clearBrowserFlow, flowPath, selectedBrowserAccount, selectBrowserAccount } from './browser-context';
@@ -997,7 +997,7 @@ function LocaleRoutes() {
     </Routes>;
 }
 
-export default function App() {
+function AppContent() {
     const brand = useBranding();
     const location = useLocation();
     const identityQuery = useIdentity();
@@ -1023,4 +1023,13 @@ export default function App() {
         {loadError && <div className="global-error"><ErrorNotice code={loadError} /><Button type="button" className="text-button" onClick={() => { void identityQuery.refetch(); }}>{i18n.t('tryAgain')}</Button></div>}
         {location.pathname === '/' ? (identity === undefined && !loadError ? <Busy /> : <Navigate to={{ pathname: localizedPath(locale, identity ? pagePaths.account : pagePaths.login), search: location.search, hash: location.hash }} replace />) : <PageBoundary resetKey={location.pathname + location.search}><Suspense fallback={<Busy />}><LocaleRoutes /></Suspense></PageBoundary>}
     </PageStateProvider></DataScope></AppContext.Provider>;
+}
+
+// Keep setup independent while letting the bundler trace named imports for the main app.
+await i18nReady;
+
+export default function App() {
+    return <DataProvider><BrowserRouter>
+        <FeedbackProvider><AppContent /></FeedbackProvider>
+    </BrowserRouter></DataProvider>;
 }
