@@ -15,7 +15,7 @@ function identity(id = 'alpha', role = 'admin'): Identity {
 
 async function mockAccount(context: BrowserContext) {
     const state = {
-        actor: identity() as Identity | null, emailVersion: 1, failEmails: false, rateLimitEmails: false,
+        actor: identity() as Identity | null, emailVersion: 1, failEmails: false, emailRetryStatus: undefined as 429 | 503 | undefined,
         emailGate: undefined as Promise<void> | undefined, writeGate: undefined as Promise<void> | undefined, readGate: undefined as Promise<void> | undefined,
         applicationName: 'Cache application', forbiddenApplications: false, forbiddenUser: false,
     };
@@ -63,7 +63,10 @@ async function mockAccount(context: BrowserContext) {
         } else if (url.pathname === '/api/auth/emails') {
             result = { emails: [{ id: 'email', email: `${state.actor?.user.id}-v${state.emailVersion}@loginflare.test`, verified: true, primary: true }] };
             if (state.failEmails) { status = 503; result = { code: 'REQUEST_FAILED' }; }
-            if (state.rateLimitEmails) { status = 429; result = { code: 'TOO_MANY_REQUESTS' }; }
+            if (state.emailRetryStatus) {
+                status = state.emailRetryStatus;
+                result = { code: status === 429 ? 'TOO_MANY_REQUESTS' : 'REQUEST_FAILED' };
+            }
             await state.emailGate;
         } else if (url.pathname === '/api/account/sessions') result = { items: state.actor ? [state.actor.session] : [], pageInfo: { nextCursor: null, previousCursor: null }, hasOtherSessions: false };
         else if (url.pathname === '/api/account/applications') result = { items: [{ clientId, name: 'Authorized cache application', scopes: ['openid', 'profile', 'email'], authorizedAt: new Date().toISOString(), disabled: false }], pageInfo: { nextCursor: null, previousCursor: null } };
@@ -85,7 +88,7 @@ async function mockAccount(context: BrowserContext) {
             result = { application: application(), issuer: `${testOrigin}/api/auth` };
         } else { status = 404; result = { code: 'NOT_FOUND' }; }
         if (req.method() === 'GET') await state.readGate;
-        await route.fulfill({ status, json: result, ...(status === 429 ? { headers: { 'Retry-After': '20' } } : {}) }).catch(() => {});
+        await route.fulfill({ status, json: result, ...(status === state.emailRetryStatus ? { headers: { 'Retry-After': '20' } } : {}) }).catch(() => {});
     });
     return { state, clientId, count: (page: Page, path: string, method = 'GET') => counts.get(page)?.get(`${method} ${path}`) ?? 0 };
 }
@@ -775,27 +778,37 @@ test('rechecks identity for native Better Auth permission errors as well as cust
     await expect(page.locator('.user-detail-grid')).toHaveCount(0);
 });
 
-test('bounds inactive detail caches while retaining recent results', async ({ page, context }) => {
+test('bounds inactive detail caches while retaining recent results and retry deadlines', async ({ page, context }) => {
     const server = await mockAccount(context);
     await page.goto('/en-us/admin/users/detail?id=row-0');
     await expect(page.locator('.user-detail-grid')).toContainText('row-0@loginflare.test');
-    async function visit(index: number) {
+    async function visit(index: number, blocked = false) {
         await page.evaluate((index) => {
             history.pushState(null, '', `/en-us/admin/users/detail?id=row-${index}`);
             window.dispatchEvent(new PopStateEvent('popstate'));
         }, index);
-        await expect(page.locator('.user-detail-grid')).toContainText(`row-${index}@loginflare.test`);
+        if (blocked) await expect(page.getByRole('alert')).toBeVisible();
+        else await expect(page.locator('.user-detail-grid')).toContainText(`row-${index}@loginflare.test`);
     }
     for (let index = 1; index <= 55; index++) await visit(index);
     await visit(54);
     expect(server.count(page, '/api/auth/admin/get-user?id=row-54')).toBe(1);
     await visit(0);
     expect(server.count(page, '/api/auth/admin/get-user?id=row-0')).toBe(2);
+    let attempts = 0;
+    await page.route('**/api/auth/admin/get-user?id=row-56', async (route) => {
+        attempts++;
+        await route.fulfill({ status: 429, headers: { 'Retry-After': '60' }, json: { code: 'TOO_MANY_REQUESTS' } });
+    });
+    await visit(56, true);
+    await visit(57);
+    await visit(56, true);
+    expect(attempts).toBe(1);
 });
 
-test('honors Retry-After across remounts and visibility changes even without cached data', async ({ page, context }) => {
+for (const status of [429, 503] as const) test(`honors ${status} Retry-After across remounts and visibility changes even without cached data`, async ({ page, context }) => {
     const server = await mockAccount(context);
-    server.state.rateLimitEmails = true;
+    server.state.emailRetryStatus = status;
     await page.clock.install();
     await page.goto('/en-us/account/emails');
     await expect(page.getByRole('alert')).toBeVisible();
@@ -809,7 +822,7 @@ test('honors Retry-After across remounts and visibility changes even without cac
     await page.clock.fastForward(10_000);
     await visibility(page, false); await visibility(page, true);
     expect(server.count(page, '/api/auth/emails')).toBe(1);
-    server.state.rateLimitEmails = false;
+    server.state.emailRetryStatus = undefined;
     await page.clock.fastForward(11_000);
     await visibility(page, false); await visibility(page, true);
     await expect(page.getByText('alpha-v1@loginflare.test', { exact: true })).toBeVisible();

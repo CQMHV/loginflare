@@ -52,6 +52,7 @@ export function handlePrivateError(client: QueryClient, scope: string, error: un
 }
 
 export function createDataClient() {
+    const retryDelay = 1000;
     const client = new QueryClient({
         queryCache: new QueryCache({ onError(error, query) {
             if (query.queryKey[0] === 'private' && typeof query.queryKey[1] === 'string') handlePrivateError(client, query.queryKey[1], error);
@@ -60,18 +61,26 @@ export function createDataClient() {
         defaultOptions: {
             queries: {
                 staleTime: freshness.ordinary, gcTime: 300_000,
-                retry: (failures, error) => failures < 1 && error instanceof ApiError && (error.code === 'NETWORK_ERROR' || error.status >= 500),
-                retryDelay: 1000,
+                retry: (failures, error) => failures < 1 && error instanceof ApiError && error.retryAfterMs <= retryDelay
+                    && (error.code === 'NETWORK_ERROR' || error.status >= 500),
+                retryDelay,
                 refetchOnMount: mayAutomaticallyRefresh, refetchOnWindowFocus: mayAutomaticallyRefresh, refetchOnReconnect: mayAutomaticallyRefresh,
             },
             mutations: { retry: false },
         },
     });
     // Bound inactive results as well as their lifetime, including cursor pages.
-    client.getQueryCache().subscribe(() => {
-        const inactive = client.getQueryCache().findAll({ queryKey: ['private'], type: 'inactive' })
-            .filter((query) => query.state.fetchStatus !== 'fetching' && query.state.status !== 'pending').sort((a, b) => a.state.dataUpdatedAt - b.state.dataUpdatedAt);
-        for (const query of inactive.slice(0, Math.max(0, inactive.length - 50))) client.getQueryCache().remove(query);
+    const cache = client.getQueryCache();
+    const limit = 50;
+    cache.subscribe(({ type, query }) => {
+        if (query.queryKey[0] !== 'private' || type === 'removed' || type === 'observerResultsUpdated' || type === 'observerAdded') return;
+        if (query.isActive() || query.state.fetchStatus !== 'idle' || query.state.status === 'pending') return;
+        const inactive = cache.findAll({ queryKey: ['private'], type: 'inactive', fetchStatus: 'idle' })
+            .filter((entry) => entry.state.status !== 'pending');
+        if (inactive.length <= limit) return;
+        // A recent failure also carries retry timing, even when no data was loaded.
+        inactive.sort((a, b) => Math.max(a.state.dataUpdatedAt, a.state.errorUpdatedAt) - Math.max(b.state.dataUpdatedAt, b.state.errorUpdatedAt));
+        for (const entry of inactive.slice(0, inactive.length - limit)) cache.remove(entry);
     });
     return client;
 }
