@@ -5,7 +5,7 @@ import { createAuthMiddleware, isAPIError } from 'better-auth/api';
 import type { BetterAuthPlugin } from 'better-auth';
 import { decodeJwt } from 'jose';
 import type { Env } from './config';
-import { createAuth } from './auth';
+import type { SessionReader } from './auth';
 import { databaseRateLimit } from './rate-limit';
 import { PaginationError, pageBoundary, pageResult, readPageInput } from './pagination';
 import { browserAccounts } from './browser-accounts';
@@ -48,7 +48,7 @@ export async function writeAudit(env: Pick<Env, 'DB'>, event: AuditEvent, header
 }
 
 type AuditEnv = { Bindings: Env; Variables: { machine?: MachinePrincipal } };
-export function createAuditLogs(service = false) {
+export function createAuditLogs(readSession: SessionReader, service = false) {
     const auditLogs = new Hono<AuditEnv>();
     auditLogs.onError((error, c) => {
         if (error instanceof PaginationError) return c.json({ code: error.code }, 400);
@@ -61,7 +61,7 @@ export function createAuditLogs(service = false) {
             if (!c.var.machine.scopes.includes('management:audit:read')) return c.json({ code: 'FORBIDDEN' }, 403);
             return next();
         }
-        const identity = await createAuth(c.env).api.getSession({ headers: c.req.raw.headers, query: { disableRefresh: true } });
+        const identity = await readSession(c.env, c.req.raw.headers);
         if (!identity) return c.json({ code: 'UNAUTHORIZED' }, 401);
         if (identity.user.role !== 'admin' || identity.user.banned || !identity.user.emailVerified) return c.json({ code: 'FORBIDDEN' }, 403);
         const rate = await databaseRateLimit(c.env.DB).consume(`loginflare:audit-read:${identity.user.id}`, { window: 60, max: 100 });
@@ -84,7 +84,6 @@ export function createAuditLogs(service = false) {
     });
     return auditLogs;
 }
-export const auditLogs = createAuditLogs();
 
 async function responseBody(response: Response): Promise<Record<string, unknown> | null> {
     if (!response.headers.get('content-type')?.includes('application/json') || !response.body) return null;

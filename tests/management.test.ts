@@ -103,6 +103,61 @@ it('isolates native session reads across concurrent requests with different keys
     expect(leftDb.queries.some((sql) => sql.includes('"oauthRefreshToken"'))).toBe(true);
 });
 
+it('seeks a user page with one joined native session read and observes changes between pages', async () => {
+    const client = harness();
+    const admin = await client.administrator();
+    const identity = (await session(client, admin))!;
+    await users(42);
+    const first = await page<ListedUser>(client, '/api/admin/users', admin);
+    const path = `/api/admin/users?cursor=${first.pageInfo.nextCursor}`;
+    const meter = observeSql(env.DB);
+    client.bindings.DB = meter.database;
+    const second = await page<ListedUser>(client, path, admin);
+    expect(second.items).toHaveLength(20);
+    const authReads = meter.queries.filter((sql) => /FROM "session".*JOIN "user"/i.test(sql));
+    expect(authReads).toHaveLength(1);
+    const registry = meter.queries.find((sql) => sql.includes('FROM "browserAccount"'))!;
+    expect(registry).toContain('s."token"');
+    expect(registry).not.toMatch(/u\."(?:name|email|image|role)"/);
+    expect(meter.queries).toHaveLength(4);
+    // Plan the adapter's query using dummy parameters so the test meter never retains credentials.
+    const authPlan = await env.DB.prepare('EXPLAIN QUERY PLAN ' + authReads[0]!)
+        .bind(...Array.from(authReads[0]!.matchAll(/\?/g), () => 1)).all<{ detail: string }>();
+    expect(authPlan.results.map(({ detail }) => detail)).toEqual(expect.arrayContaining([
+        expect.stringMatching(/SEARCH session USING INDEX \S+ \(token=\?\)/),
+        expect.stringMatching(/SEARCH \S+ USING INDEX \S*user\S* \(id=\?\)/),
+    ]));
+    const seek = meter.queries.find((sql) => sql.includes('ORDER BY "createdAt" DESC, "id" DESC'))!;
+    const plan = await env.DB.prepare('EXPLAIN QUERY PLAN ' + seek)
+        .bind(first.items.at(-1)!.createdAt, first.items.at(-1)!.id, 21).all<{ detail: string }>();
+    expect(plan.results.some(({ detail }) => /SEARCH user USING INDEX user_createdAt_id_idx/.test(detail))).toBe(true);
+    expect(plan.results.some(({ detail }) => /TEMP B-TREE|SCAN user/.test(detail))).toBe(false);
+
+    for (const change of ['"role" = \'user\'', '"role" = \'admin\', "banned" = 1', '"banned" = 0, "emailVerified" = 0']) {
+        await env.DB.prepare(`UPDATE "user" SET ${change} WHERE "id" = ?`).bind(identity.user.id).run();
+        expect((await client.request(path, { cookie: admin })).status).toBe(403);
+    }
+    await env.DB.prepare('UPDATE "user" SET "emailVerified" = 1 WHERE "id" = ?').bind(identity.user.id).run();
+    await env.DB.prepare('DELETE FROM "session" WHERE "id" = ?').bind(identity.session.id).run();
+    expect((await client.request(path, { cookie: admin })).status).toBe(401);
+});
+
+it('joins the current user on the other paginated browser routes without caching authorization', async () => {
+    const client = harness();
+    const cookie = await client.administrator();
+    const meter = observeSql(env.DB);
+    client.bindings.DB = meter.database;
+    const paths = ['/api/account/sessions', '/api/account/applications', '/api/admin/applications',
+        '/api/admin/access/roles', '/api/admin/audit-logs', '/api/admin/machines/applications', '/api/admin/webhooks'];
+    for (const path of paths) {
+        meter.queries.length = 0;
+        await page(client, path, cookie);
+        expect(meter.queries.filter((sql) => sql.includes('"token"') && /FROM "session".*JOIN "user"/i.test(sql)), path).toHaveLength(1);
+    }
+    await env.DB.prepare('UPDATE "user" SET "banned" = 1').run();
+    for (const path of paths) expect((await client.request(path, { cookie })).status, path).toBe(403);
+});
+
 describe('bounded account and application reads', () => {
     it('seeks all users beyond the native 100-row default with stable ties and reverse navigation', async () => {
         const client = harness();

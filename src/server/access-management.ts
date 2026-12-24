@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
-import { createAuth } from './auth';
+import { readSession, type Identity } from './auth';
 import type { Env } from './config';
 import { auditStatement, writeAudit, type AuditEvent } from './audit';
 import { PaginationError, pageBoundary, pageResult, readPageInput } from './pagination';
@@ -8,7 +8,6 @@ import { databaseRateLimit } from './rate-limit';
 import { finishMachineWrite, machineWriteGuard, type MachinePrincipal } from './machine-policy';
 import type { ManagementScope } from '../shared/machines';
 
-type Identity = NonNullable<Awaited<ReturnType<ReturnType<typeof createAuth>['api']['getSession']>>>;
 export type AccessEnv = { Bindings: Env; Variables: { identity?: Identity; actorId: string; machine?: MachinePrincipal; managementScope?: ManagementScope } };
 const id = z.string().uuid();
 const name = z.string().trim().min(1).max(100);
@@ -61,7 +60,7 @@ export function createAccessManagement(service = false) {
             c.set('actorId', `machine:${c.var.machine.clientId}`);
             return next();
         }
-        const identity = await createAuth(c.env).api.getSession({ headers: c.req.raw.headers, query: { disableRefresh: true } });
+        const identity = await readSession(c.env, c.req.raw.headers);
         if (!identity) return c.json({ code: 'UNAUTHORIZED' }, 401);
         if (identity.user.role !== 'admin' || identity.user.banned || !identity.user.emailVerified) return c.json({ code: 'FORBIDDEN' }, 403);
         c.set('identity', identity);

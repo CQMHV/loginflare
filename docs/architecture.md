@@ -6,6 +6,8 @@ Loginflare is a general account and identity platform for independent deployment
 
 ## Runtime boundaries
 
+The Worker passes `createAuth` to the browser account and social connection routes and `readSession` to the audit routes. These modules use type-only imports of `AuthFactory` or `SessionReader` to avoid runtime import cycles. Each request creates its own authentication context. The account deletion route shares that context between its access check and its native operation.
+
 Login and setup requests, audit response copies and provider responses use a bounded byte reader. Each caller retains its own size limit and error handling. Audit inspection stops at 16 KiB without waiting for the original response to drain.
 
 Third-party connections are described in [the connection and account contract](social.md). `socialConnection` stores versioned permanent IDs and encrypted client secrets. Only restricted start/callback requests initialize the target connection. Better Auth owns provider implementations, state, PKCE and OIDC validation; generic upstream traffic uses bounded public HTTPS/DNS/redirect checks. Implicit email linking is disabled; upstream tokens are not persisted.

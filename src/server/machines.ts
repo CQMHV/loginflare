@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
-import { createAuth } from './auth';
+import { readSession, type Identity } from './auth';
 import type { Env } from './config';
 import { auditStatement, writeAudit, type AuditEvent } from './audit';
 import { databaseRateLimit } from './rate-limit';
@@ -8,7 +8,6 @@ import { PaginationError, pageBoundary, pageResult, readPageInput } from './pagi
 import { managementResource, managementScopes } from '../shared/machines';
 import { clientRegistration, newClientSecret } from './client-registration';
 
-type Identity = NonNullable<Awaited<ReturnType<ReturnType<typeof createAuth>['api']['getSession']>>>;
 type MachineEnv = { Bindings: Env; Variables: { identity: Identity } };
 const name = z.string().trim().min(1).max(100), description = z.string().trim().max(1000);
 const ids = z.array(z.string().uuid()).max(100).refine((values) => new Set(values).size === values.length);
@@ -41,7 +40,7 @@ machines.use('*', async (c, next) => {
     if (!['GET', 'POST', 'PATCH', 'PUT', 'DELETE'].includes(c.req.method)) return c.json({ code: 'METHOD_NOT_ALLOWED' }, 405);
     if (c.req.method !== 'GET' && c.req.header('origin') !== c.env.AUTH_URL) return c.json({ code: 'INVALID_ORIGIN' }, 403);
     if (['POST', 'PATCH', 'PUT'].includes(c.req.method) && c.req.header('content-type')?.split(';')[0]?.trim() !== 'application/json') return c.json({ code: 'INVALID_INPUT' }, 400);
-    const identity = await createAuth(c.env).api.getSession({ headers: c.req.raw.headers, query: { disableRefresh: true } });
+    const identity = await readSession(c.env, c.req.raw.headers);
     if (!identity) return c.json({ code: 'UNAUTHORIZED' }, 401);
     if (identity.user.role !== 'admin' || identity.user.banned || !identity.user.emailVerified) return c.json({ code: 'FORBIDDEN' }, 403);
     c.set('identity', identity);

@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { APIError } from 'better-auth/api';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
-import { createAuth } from './auth';
+import { createAuth, readSession } from './auth';
 import { ConfigurationError, validateConfig, type Env } from './config';
 import { isLocale, localeToPath } from '../shared/locales';
 import { pagePaths } from '../shared/page-paths';
@@ -20,7 +20,7 @@ import { createSocialConnections, connection } from './social-connections';
 import { databaseRateLimit } from './rate-limit';
 import { browserRequest, createBrowserRoutes } from './browser-accounts';
 import { accessManagement } from './access-management';
-import { auditLogs, auditRequestHeader, observeAudit } from './audit';
+import { createAuditLogs, auditRequestHeader, observeAudit } from './audit';
 import { machines } from './machines';
 import { managementApi } from './management-api';
 import { dispatch, runScheduled } from './runtime';
@@ -219,7 +219,7 @@ app.get('/api/config', (c) => {
 
 app.route('/api/admin/applications', applications);
 app.route('/api/admin/access', accessManagement);
-app.route('/api/admin/audit-logs', auditLogs);
+app.route('/api/admin/audit-logs', createAuditLogs(readSession));
 app.route('/api/admin/webhooks', webhooks);
 app.route('/api/admin/machines', machines);
 app.route('/api/management/v1', managementApi);

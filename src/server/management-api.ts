@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono';
 import { markWebhookWork } from './request-work';
 import { createLocalJWKSet, jwtVerify } from 'jose';
 import { z } from 'zod';
-import { createAuth } from './auth';
+import { createAuth, readSession } from './auth';
 import { activeMachineToken, finishMachineWrite, machineWriteGuard, type MachinePrincipal } from './machine-policy';
 import { managementResource, type ManagementScope } from '../shared/machines';
 import { createAccessManagement, type AccessEnv } from './access-management';
@@ -189,5 +189,5 @@ managementApi.post('/applications/:clientId/rotate-secret', async (c) => {
         .bind(credential.hash, new Date().toISOString(), row.clientId)], { event: 'management.application.secret_rotated', clientId: row.clientId, targetType: 'application', targetId: row.clientId });
     return c.json({ clientSecret: credential.secret });
 });
-managementApi.route('/audit-logs', createAuditLogs(true));
+managementApi.route('/audit-logs', createAuditLogs(readSession, true));
 managementApi.route('/', createAccessManagement(true));

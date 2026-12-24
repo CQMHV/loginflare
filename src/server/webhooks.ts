@@ -3,7 +3,7 @@ import { markWebhookWork } from './request-work';
 import { symmetricEncrypt } from 'better-auth/crypto';
 import { z } from 'zod';
 import type { Env } from './config';
-import { createAuth } from './auth';
+import { readSession } from './auth';
 import { businessEventTypes } from '../shared/webhooks';
 import { checkResolution, publicUrl } from './social-network';
 import { databaseRateLimit } from './rate-limit';
@@ -27,7 +27,7 @@ webhooks.onError((error, c) => {
 });
 webhooks.use('*', async (c, next) => {
     if (c.req.method !== 'GET' && (c.req.header('Origin') !== c.env.AUTH_URL || c.req.header('Content-Type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json')) return c.json({ code: 'INVALID_ORIGIN' }, 403);
-    const identity = await createAuth(c.env).api.getSession({ headers: c.req.raw.headers, query: { disableRefresh: true } });
+    const identity = await readSession(c.env, c.req.raw.headers);
     if (!identity) return c.json({ code: 'UNAUTHORIZED' }, 401);
     if (identity.user.role !== 'admin' || identity.user.banned || !identity.user.emailVerified) return c.json({ code: 'FORBIDDEN' }, 403);
     c.set('actor', identity.user.id);

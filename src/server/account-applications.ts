@@ -1,10 +1,9 @@
 import { Hono } from 'hono';
-import { createAuth } from './auth';
+import { readSession, type Identity } from './auth';
 import type { Env } from './config';
 import { PaginationError, pageBoundary, pageResult, readPageInput } from './pagination';
 import { databaseRateLimit } from './rate-limit';
 
-type Identity = NonNullable<Awaited<ReturnType<ReturnType<typeof createAuth>['api']['getSession']>>>;
 type AccountApplicationEnv = { Bindings: Env; Variables: { identity: Identity } };
 const eligibleSession = `EXISTS (SELECT 1 FROM "session" s JOIN "user" u ON u."id" = s."userId"
     WHERE s."id" = ? AND s."userId" = ? AND s."oauthRevokedAt" IS NULL
@@ -21,7 +20,7 @@ accountApplications.use('*', async (c, next) => {
     if (!['GET', 'POST'].includes(c.req.method)) return c.json({ code: 'METHOD_NOT_ALLOWED' }, 405);
     if (c.req.method !== 'GET' && c.req.header('origin') !== c.env.AUTH_URL) return c.json({ code: 'INVALID_ORIGIN' }, 403);
     if (c.req.method !== 'GET' && c.req.header('content-type')?.split(';')[0]?.trim() !== 'application/json') return c.json({ code: 'INVALID_INPUT' }, 400);
-    const identity = await createAuth(c.env).api.getSession({ headers: c.req.raw.headers, query: { disableRefresh: true } });
+    const identity = await readSession(c.env, c.req.raw.headers);
     if (!identity) return c.json({ code: 'UNAUTHORIZED' }, 401);
     if (identity.user.banned || !identity.user.emailVerified) return c.json({ code: 'FORBIDDEN' }, 403);
     const active = await c.env.DB.prepare(`SELECT ${eligibleSession} AS "active"`)

@@ -51,6 +51,8 @@ The native `/api/auth/admin/list-users` and `/api/auth/list-sessions` endpoints 
 
 Lists seek through descending `(createdAt, id)` indexes, or `(createdAt, clientId)` for applications, and read at most `limit + 1` result rows to determine the next boundary. Cursors are opaque HMAC-signed positions bound to the entity, owner, and exact lookup. Reuse the returned cursor with the same lookup; do not construct, edit, or transfer it between endpoints or users. Malformed or mismatched cursors return `INVALID_CURSOR`.
 
+Paginated browser routes use Better Auth's [native SQLite join](https://better-auth.com/docs/adapters/sqlite) to read the session and its user together. Resolving the browser cookie reads only session bindings. Internal session reads reuse the stateless OAuth provider definition to avoid rebuilding its endpoints. The Worker creates a fresh authentication context for each request, checks the current user and keeps the native session deletion and OAuth hooks active. Each page uses a single request-local key for cursor verification and signing. Pages without incoming or outgoing cursors skip the key import.
+
 The paginated account and administrator views offer Previous, Next, and Return to latest and report only the current page's size. They preserve the cursor and applicable search in the URL across reloads and detail navigation. Submitting a changed lookup starts at the latest matching records. The developer workspace uses a bounded request to show all owned applications within the personal limit of 20 as cards, without search or pagination controls. Lists are live reads, not database snapshots: concurrent edits and deletions can change visible records. Return to latest restarts from the current newest boundary.
 
 `hasOtherSessions` covers all of the owner's active sessions. The server checks the page and its lookahead row first. If a cursor could hide every other session, a separate existence query resolves the flag. The current-session badge compares stable session IDs.
@@ -128,6 +130,8 @@ Read the full report for hardware, runtime versions, fixture composition, latenc
 项目定位覆盖小团队到大型公开平台的独立部署；维护者只运行测试实例，不限制其他部署的用途。当前后端仅支持 D1，未接入 Hyperdrive 或外部 SQL。百万注册是数据量，不是百万并发或线上吞吐承诺。
 
 三类列表改用有索引的签名游标，仅返回本页条数；用户可按 ID、用户名或主邮箱精准检索，应用按客户端 ID 或完整名称检索。URL 保留游标与检索，详情返回恢复列表位置。原生全量会话与用户列表入口关闭，原生撤销操作保留。
+
+浏览器分页接口复用无状态的 OAuth 插件定义。每次请求都创建独立的认证上下文，通过 Better Auth 联表读取当前会话及用户。
 
 限流通过原子 D1 操作执行，过期验证码、限流与令牌等记录由原 Worker 的有界定时任务清理，不新增 Cloudflare 资源。Cron 不删除用户邮箱；未验证辅助邮箱超过 24 小时后仍仅在再次添加同一地址时按既有规则惰性回收。迁移包含回调元数据和日期预处理及结构检查；更新前备份，恢复演练仅在隔离目录进行。
 
