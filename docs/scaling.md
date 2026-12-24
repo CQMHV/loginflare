@@ -123,6 +123,38 @@ All automated database and email work remains local. Browser flows use a separat
 
 ## Recorded local validation
 
+### Million-account stability and backlog, 2026-12-24 UTC
+
+The baseline is the revised build from December 23. Both builds include migration 0028. Each ran the nine-operation mix for 300 seconds per concurrency level on a fresh local million-account fixture. The revised build ran first. The baseline completed 56,143 requests and the revised build completed 58,326. Both passed response checks and snapshot recovery. Each deep page still used four SQL statements.
+
+| Clients | Mixed requests/s before → after | Deep-page p50 (ms) | Deep-page p95 (ms) | Deep-page p99 (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 59.01 → 62.27 | 15.31 → 14.20 | 21.80 → 18.81 | 28.97 → 27.62 |
+| 10 | 64.09 → 66.14 | 145.89 → 140.56 | 257.02 → 238.91 | 292.32 → 263.75 |
+| 50 | 63.90 → 65.90 | 810.00 → 766.32 | 1,036.82 → 954.57 | 1,254.39 → 1,169.15 |
+
+A separate pagination-only test covered 64 deep positions and 136,246 requests with no errors. Each load level had 16 pairs of 30-second runs with alternating order. Pooled p95 rose from 184 to 186 ms at 10 clients and from 809 to 883 ms at 50 clients. At 50 clients, 14 pairs showed a lower p95, but two slow windows accounted for all 274 requests over one second on the revised build. When each build ran twice for 300 seconds at 50 clients in reversed pairs, pooled p95 fell from 831 to 758 ms and throughput increased from 68.87 to 73.66 requests/s. All 85,649 requests passed. Each build had one 30-second window with p95 above one second. Tail latency varied across runs.
+
+A separate fixture made 986,000 sessions, refresh tokens and rate-limit keys eligible over 32 simulated five-minute intervals, including 250,000 credentials already expired at the start. With no foreground traffic, clearing them took 83 → 32 runs and 1,824 → 662 D1 calls. With 50 readers and a trigger every 15 seconds, 509,000 → 346,000 keys remained after 32 runs. Recovery after arrivals and reads stopped took 51 → 7 further runs. In each of the final four busy runs, 44,000 keys expired and the revised build removed 18,000. Continued arrivals at this rate would increase the backlog.
+
+In another 32-run test, 386,071 events became eligible with no delivery references. The remaining count fell from 119,050 to zero. These tests preloaded expiry timestamps and exclude the cost of writing that volume of new data. In a separate load-switching test at 10 clients, deep-page p95 rose from 222 to 270 ms while clearing more keys. Two calls to the complete scheduled handler five minutes apart with 50 readers cleared 57,000 → 81,500 records. D1 calls rose from 100 to 132 and deep-page p95 during the tasks rose from 1,044 to 1,093 ms. Compare actual removals with new expirations and track foreground latency during maintenance. These local tests do not establish production capacity.
+
+### Million-account follow-up, 2026-12-23 UTC
+
+Two local builds with migration 0028 used independently seeded databases on the same Ryzen 5 5600 host with Node.js 24.22.1 and Miniflare 5.20261023.0-beta. Each ran the nine-operation mix for 30 seconds at each of 1, 10 and 50 concurrent clients. The earlier build completed 4,562 requests and the revised build completed 4,819. Both had zero errors and passed snapshot restoration, including passkey authentication. Both directions of the user list used the composite index. A deep page still required four SQL statements.
+
+| Concurrent clients | Mixed requests/s before → after | Deep-page p50 (ms) | Deep-page p95 (ms) |
+| ---: | ---: | ---: | ---: |
+| 1 | 47.26 → 48.90 | 20.07 → 18.21 | 26.50 → 25.02 |
+| 10 | 52.05 → 55.64 | 178.21 → 167.39 | 247.47 → 290.80 |
+| 50 | 51.17 → 54.59 | 961.77 → 916.18 | 1,143.47 → 1,132.08 |
+
+These single mixed windows included 158–188 deep-page requests each. Tail latency rose at 10 clients. Repeated pagination-only tests also varied, so the results do not establish a consistent high-concurrency speedup.
+
+Separate runs drained identical backlogs with no new arrivals. Collecting 50,000 expired sessions and 200,000 expired refresh tokens took 13 runs in both builds, with D1 calls falling from 526 to 276. With no deliveries, the number of runs required to collect 1,900,001 expired events fell from 19,001 to 96. Under 50 concurrent clients, six history runs removed 49,000 events in total, averaging about 8,167 per run against a limit of 20,000 candidates. Compare newly expired rows with actual deletions per scheduled run when estimating backlog growth. Local elapsed time excludes the idle time between scheduled runs.
+
+### Three dataset sizes, 2026-10-29
+
 The [local benchmark report](benchmarks/local-scale.md) and [machine-readable measurements](benchmarks/local-scale.json) record the completed 2026-10-29 run (Asia/Shanghai). Each dataset used three 30-second mixed-workload stages at concurrency 1, 10, and 50. All 14,399 measured requests succeeded; warmup, grant setup, maintenance, and restoration checks are separate from those request counts.
 
 | Registered users | Seeded SQLite size (MiB) | Measured requests | Errors | Restored session and refresh |
@@ -159,4 +191,14 @@ Read the full report for hardware, runtime versions, fixture composition, latenc
 
 常规 CI 在构建后执行 `pnpm test:scale --sizes=10,10000 --duration=3`，沿用混合操作、三个并发档位、维护和恢复检查，不设置依赖机器性能的延迟或吞吐阈值。报告分别记录凭据和事件清理的耗时、SQL 条数与 D1 调用次数。仅事件清理测试将截止时间向前推进 8 天，前后计数不计入耗时。负载请求无效或失败时会保存报告并让命令失败退出。百万任务仍独立手动运行。
 
-本次三个规模已全部完成，共 14,399 次混合请求，零错误；三个规模的备份恢复后认证、刷新令牌轮换及数据一致性检查均通过。百万用户夹具的初始 SQLite 文件约 1,209 MiB，包含关联数据和索引。详见[本地报告](benchmarks/local-scale.md)；这不等于百万并发，也不能推算线上 SLA 或实际账单。
+2026 年 12 月 24 日（UTC）以 23 日改进版为起点，两版均已应用 0028。各自重新生成百万账号，每个并发档连续运行 300 秒。两版分别完成 56,143 和 58,326 次混合请求，均无错误，恢复检查通过。10 并发深页 p95 从 257 降至 239 毫秒，50 并发从 1,037 降至 955 毫秒。
+
+仅翻深页时，每档交替对照 16 组，每版每组 30 秒，共 136,246 次请求，零错误。合并后 p95 在 10 并发时从 184 升至 186 毫秒，50 并发时从 809 升至 883 毫秒。50 并发虽有 14 组变快，但改进版的 274 次超一秒请求集中在另两组。另在 50 并发下交换先后顺序，每版连续跑两段各 300 秒，共 85,649 次请求，零错误。合并后 p95 从 831 降到 758 毫秒，吞吐从每秒 68.87 次升到 73.66 次。两版各有一个 30 秒窗口的 p95 超过一秒，尾延迟仍有波动。
+
+另将 98.6 万条凭据和限流键分 32 轮模拟到期。无前台流量时清空所需轮次从 83 降到 32，D1 调用从 1,824 降到 662。50 并发持续翻页、每 15 秒清理一次时，32 轮后仍积压 50.9 万和 34.6 万个限流键，停止新增和前台流量后分别再用 51 轮和 7 轮追平。末四轮每轮新增 4.4 万个过期键，改进版每轮实删 1.8 万个，持续这样仍会积压。另一组 386,071 条无投递引用的事件到期试验中，最终积压从 119,050 条降至零。这些试验预置到期时间，不含持续新建同量数据的写入成本。
+
+切换负载的另一组试验中，10 并发清理限流键时，深页 p95 从 222 升至 270 毫秒。50 并发下，按实际五分钟间隔调用两次完整计划任务，合计清理量从 57,000 增至 81,500 条，D1 调用从 100 增至 132 次，任务执行期间的深页 p95 从 1,044 升至 1,093 毫秒。评估时应同时记录每轮新增到期量、实际删除量和前台延迟。本机结果不能直接推算线上容量。
+
+2026 年 12 月 23 日（UTC）的百万账号复测中，两版均已应用 0028。相同并发档和时长下，九种操作合计完成的请求从 4,562 增至 4,819，均无错误。10 并发时深页 p95 从 247 毫秒升至 291 毫秒，高并发收益不稳定。单独清空 25 万条过期凭据仍需 13 轮，D1 调用从 526 降至 276。无投递引用的 1,900,001 条过期事件从 19,001 轮降至 96 轮。估算积压时请比较每轮新增到期量和实际删除量，避免用候选上限代替实际处理量。
+
+2026 年 10 月 29 日的[本地报告](benchmarks/local-scale.md)覆盖三个规模，共 14,399 次混合请求，零错误。三个规模的备份恢复后认证、刷新令牌轮换及数据一致性检查均通过。当时百万用户夹具的初始 SQLite 文件约 1,209 MiB，包含关联数据和索引。该结果不能用来推算线上 SLA 或实际账单。
