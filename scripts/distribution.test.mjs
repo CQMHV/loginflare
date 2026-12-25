@@ -18,6 +18,23 @@ const info = artifact();
 const bytes = gzipSync(JSON.stringify(collectRelease(info.commit)), { level: 9 });
 const data = unpack(bytes.toString('base64'), info.payload);
 
+test('production font faces use same-origin WOFF2 files included in the installer', () => {
+    const fonts = new Set(data.assets.filter((item) => item.type === 'font/woff2' && item.body).map((item) => '/' + item.path));
+    let faces = 0;
+    for (const asset of data.assets.filter((item) => item.path.endsWith('.css'))) {
+        const css = Buffer.from(asset.body, 'base64').toString('utf8');
+        for (const [face] of css.matchAll(/@font-face\s*\{[^}]*\}/gi)) {
+            faces++;
+            const sources = Array.from(face.matchAll(/url\(\s*['"]?([^'")\s]+)['"]?\s*\)/gi), (match) => match[1]);
+            assert.ok(sources.length, `Missing font source in ${asset.path}.`);
+            for (const path of sources) {
+                assert.ok(fonts.has(path), `Unbundled or CSP-blocked font in ${asset.path}: ${path.slice(0, 48)}`);
+            }
+        }
+    }
+    assert.ok(faces, 'Expected self-hosted fonts in production styles.');
+});
+
 function directory(t, dispose) {
     const dir = mkdtempSync(join(tmpdir(), 'lf-'));
     t.after(async () => {

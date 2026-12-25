@@ -63,5 +63,10 @@ export default defineConfig(({ mode }) => ({
         },
     },
     server: { host: 'localhost', port: 5173, strictPort: true },
-    build: { target: 'es2022', ...(mode === 'distribution' ? { outDir: 'work/distribution', emptyOutDir: true } : {}) },
+    build: {
+        target: 'es2022',
+        // The production CSP permits same-origin fonts, including the smallest CJK subsets.
+        assetsInlineLimit: (path) => path.endsWith('.woff2') ? false : undefined,
+        ...(mode === 'distribution' ? { outDir: 'work/distribution', emptyOutDir: true } : {}),
+    },
 }));
