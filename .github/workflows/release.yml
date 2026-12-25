@@ -1,10 +1,10 @@
-name: Prepare source release
+name: Prepare installer release
 
 on:
     workflow_dispatch:
         inputs:
             tag:
-                description: Existing version tag at the main commit selected for this run (for example v0.1.0)
+                description: Existing version tag at the selected main commit, for example v0.2.0
                 required: true
                 type: string
 
@@ -12,39 +12,83 @@ permissions:
     contents: read
 
 concurrency:
-    group: source-release
+    group: installer-release
     cancel-in-progress: false
 
 jobs:
     validate:
         runs-on: ubuntu-24.04
-        timeout-minutes: 10
+        timeout-minutes: 5
+        outputs:
+            version: ${{ steps.version.outputs.version }}
         steps:
             - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
               with:
                   fetch-depth: 0
                   persist-credentials: false
-            - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-              with:
-                  node-version: 24
-                  package-manager-cache: false
-            - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
-            - run: pnpm install --frozen-lockfile
-            - name: Validate exact release tag
+            - name: Require an exact version tag and main commit
+              id: version
               env:
                   RELEASE_TAG: ${{ inputs.tag }}
-              run: node scripts/pack-release.mjs --check --tag "$RELEASE_TAG"
+              run: |
+                  [[ "$GITHUB_REF" == refs/heads/main ]]
+                  version=$(jq -er '.version' release.json)
+                  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$RELEASE_TAG" == "v$version" ]]
+                  [[ "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" == "$GITHUB_SHA" ]]
+                  echo "version=$version" >> "$GITHUB_OUTPUT"
 
     ci:
         needs: validate
         uses: ./.github/workflows/ci.yml
+        with:
+            tag: ${{ inputs.tag }}
+
+    native:
+        needs: [validate, ci]
+        timeout-minutes: 12
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - { runner: windows-2025, platform: windows-x64, extension: .exe }
+                    - { runner: macos-15, platform: macos-arm64 }
+                    - { runner: macos-15-intel, platform: macos-x64 }
+                    - { runner: ubuntu-24.04, platform: linux-x64 }
+                    - { runner: ubuntu-24.04-arm, platform: linux-arm64 }
+        runs-on: ${{ matrix.runner }}
+        steps:
+            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+              with:
+                  node-version: 26.15.1
+                  package-manager-cache: false
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+              with:
+                  name: installer-portable
+                  path: work/installers
+            - name: Build the executable and check its embedded release
+              run: node scripts/build-native.mjs
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+              with:
+                  name: installer-${{ matrix.platform }}
+                  path: work/installers/${{ needs.validate.outputs.version }}/loginflare-${{ needs.validate.outputs.version }}-${{ matrix.platform }}${{ matrix.extension }}
+                  retention-days: 2
+                  if-no-files-found: error
 
     package:
-        needs: ci
+        needs: [validate, native]
         runs-on: ubuntu-24.04
         timeout-minutes: 10
         permissions:
             contents: write
+            id-token: write
+            attestations: write
+            artifact-metadata: write
+        env:
+            VERSION: ${{ needs.validate.outputs.version }}
+            RELEASE_TAG: ${{ inputs.tag }}
         steps:
             - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
               with:
@@ -54,14 +98,33 @@ jobs:
               with:
                   node-version: 24
                   package-manager-cache: false
-            - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
-            - run: pnpm install --frozen-lockfile
-            - run: pnpm licenses:generate
-            - name: Package source and create a draft release
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+              with:
+                  name: installer-portable
+                  path: work/installers
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+              with:
+                  pattern: installer-*-*
+                  merge-multiple: true
+                  path: work/installers/${{ env.VERSION }}
+            - name: Check completeness and generate release checksums
+              run: |
+                  [[ "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" == "$GITHUB_SHA" ]]
+                  node scripts/artifacts.mjs "$RELEASE_TAG" > work/installer-files.txt
+                  (cd "work/installers/$VERSION" && sha256sum --check SHA256SUMS)
+            - name: Attest every download and the checksum file
+              uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+              with:
+                  subject-path: |
+                      work/installers/${{ env.VERSION }}/loginflare-*
+                      work/installers/${{ env.VERSION }}/provenance.json
+                      work/installers/${{ env.VERSION }}/SHA256SUMS
+            - name: Create a draft for release review
               env:
-                  RELEASE_TAG: ${{ inputs.tag }}
                   GH_TOKEN: ${{ github.token }}
                   GH_REPO: ${{ github.repository }}
               run: |
-                  node scripts/pack-release.mjs --tag "$RELEASE_TAG"
-                  gh release create "$RELEASE_TAG" --draft --verify-tag --title "$RELEASE_TAG" --notes-file work/releases/*/release-notes.md work/releases/*/loginflare-*.tar.gz work/releases/*/SHA256SUMS work/releases/*/provenance.json
+                  mapfile -t files < work/installer-files.txt
+                  dir="work/installers/$VERSION"
+                  gh release create "$RELEASE_TAG" --draft --verify-tag --title "$RELEASE_TAG" \
+                      --notes-file "$dir/release-notes.md" "${files[@]}" "$dir/SHA256SUMS" "$dir/provenance.json"
