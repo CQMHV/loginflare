@@ -30,59 +30,24 @@ test('Wrangler SQL parsing preserves trigger bodies, comments and quoted semicol
     assert.throws(() => migrationStatements('INSERT INTO x VALUES (?);'), /unbound parameters/);
 });
 
-test('bundle is deterministic and preserves foreign-key PRAGMA order', () => {
+test('the baseline can be installed from the exact batches shipped in a release', () => {
     assert.deepEqual(buildMigrationBundle(root), bundle);
-    for (const name of ['0014_social_provider_presets.sql', '0015_social_x_telegram.sql']) {
-        const migration = bundle.migrations.find((item) => item.name === name);
-        assert.match(migration.statements[0], /PRAGMA defer_foreign_keys = ON/i);
-        assert.match(migration.statements.at(-1), /PRAGMA defer_foreign_keys = OFF/i);
-        assert.equal(migration.statements.filter((sql) => /CREATE TRIGGER/i.test(sql)).length, 6);
-    }
-});
-
-function fixtureBefore(name) {
     const db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA foreign_keys=ON; CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY, name TEXT UNIQUE);');
-    for (const migration of bundle.migrations) {
-        if (migration.name === name) break;
-        db.exec(readFileSync(resolve(root, 'migrations', migration.name), 'utf8'));
-        db.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(migration.name);
-    }
-    db.prepare('INSERT INTO socialConnection (id,name,type,config,createdAt,updatedAt) VALUES (?,?,?,?,?,?)')
-        .run('existing', 'Existing connector', 'google', '{"clientId":"preserved"}', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
-    return db;
-}
-
-const snapshot = (db) => ({
-    schema: db.prepare("SELECT name, type, sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name").all(),
-    connections: db.prepare('SELECT * FROM socialConnection').all(),
-    migrations: db.prepare('SELECT * FROM d1_migrations ORDER BY id').all(),
+    try {
+        db.exec('PRAGMA foreign_keys=ON');
+        for (const { statements } of bundle.migrations) {
+            db.exec('BEGIN');
+            for (const statement of statements) db.exec(statement);
+            db.exec('COMMIT');
+        }
+        const objects = db.prepare("SELECT name, type, sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type, name").all();
+        assert.deepEqual(objects, bundle.objects);
+        assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+        assert.equal(db.prepare('SELECT name FROM siteBranding WHERE id = 1').get().name, 'Loginflare');
+        assert.equal(db.prepare('SELECT count(*) AS n FROM oauthResource WHERE id = ?').get('loginflare-management').n, 1);
+        assert.equal(db.prepare('SELECT count(*) AS n FROM user').get().n, 0);
+    } finally { db.close(); }
 });
-
-for (const name of ['0014_social_provider_presets.sql', '0015_social_x_telegram.sql']) {
-    test(`${name} rolls back data, rebuilt schema, triggers and migration registration together`, async (t) => {
-        const migration = bundle.migrations.find((item) => item.name === name);
-        const points = migration.statements.flatMap((sql, index) => /INSERT INTO .*_next|DROP TABLE|ALTER TABLE|CREATE TRIGGER/i.test(sql) ? [index] : []);
-        points.push(migration.statements.length);
-        for (const failAfter of points) await t.test(`failure after statement ${failAfter}`, () => {
-            const db = fixtureBefore(name);
-            try {
-                const before = snapshot(db);
-                db.exec('BEGIN');
-                assert.throws(() => {
-                    for (let index = 0; index < migration.statements.length; index++) {
-                        db.exec(migration.statements[index]);
-                        if (index === failAfter) db.exec('SELECT deliberately_missing_function()');
-                    }
-                    db.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(name);
-                    db.exec('SELECT deliberately_missing_function()');
-                }, /missing_function/);
-                db.exec('ROLLBACK');
-                assert.deepEqual(snapshot(db), before);
-            } finally { db.close(); }
-        });
-    });
-}
 
 test('the migration package rejects a statement above the D1 size limit', () => {
     assert.throws(() => migrationStatements(`INSERT INTO x VALUES ('${'x'.repeat(100_001)}');`, 'oversized.sql'), /100 KB/);

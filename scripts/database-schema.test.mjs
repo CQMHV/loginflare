@@ -208,7 +208,7 @@ test('an online WAL snapshot restores independently with complete rows, schema a
     const source = join(directory, 'source');
     localConfiguration(source);
     const relativeDatabase = 'miniflare-D1DatabaseObject/fixture.sqlite';
-    const sourceFile = join(source, '.cloudflare/state/v3/d1', relativeDatabase);
+    const sourceFile = join(source, '.cloudflare/development/v3/d1', relativeDatabase);
     mkdirSync(dirname(sourceFile), { recursive: true });
     const database = new DatabaseSync(sourceFile);
     closers.push(() => database.close());
@@ -221,7 +221,7 @@ test('an online WAL snapshot restores independently with complete rows, schema a
     mkdirSync(join(source, 'work'));
     writeFileSync(join(source, 'work/local-preview-accounts.json'), '{"accounts":[{"password":"test-only-preview-password"}]}');
     writeFileSync(join(source, 'work/local-expanded-preview-accounts.json'), '{"accounts":[{"password":"test-only-extra-password"}]}');
-    const objectRoot = join(source, '.cloudflare/state/v3/r2');
+    const objectRoot = join(source, '.cloudflare/development/v3/r2');
     mkdirSync(join(objectRoot, 'bucket/blobs'), { recursive: true });
     writeFileSync(join(objectRoot, 'bucket/blobs/avatar'), 'synthetic-avatar-file');
     const objectMetadata = new DatabaseSync(join(objectRoot, 'bucket/metadata.sqlite'));
@@ -241,11 +241,11 @@ test('an online WAL snapshot restores independently with complete rows, schema a
     addUser(database, 'created-after-snapshot');
     const restored = join(directory, 'isolated-restore');
     for (const file of manifest.files) {
-        const target = /^(d1|r2)\//.test(file) ? join(restored, '.cloudflare/state/v3', file) : join(restored, file);
+        const target = /^(d1|r2)\//.test(file) ? join(restored, '.cloudflare/development/v3', file) : join(restored, file);
         mkdirSync(dirname(target), { recursive: true });
         copyFileSync(join(destination, file), target);
     }
-    const snapshot = new DatabaseSync(join(restored, '.cloudflare/state/v3/d1', relativeDatabase), { readOnly: true });
+    const snapshot = new DatabaseSync(join(restored, '.cloudflare/development/v3/d1', relativeDatabase), { readOnly: true });
     closers.push(() => snapshot.close());
     assert.equal(snapshot.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
     assert.equal(snapshot.prepare('SELECT count(*) AS count FROM "user"').get().count, 2);
@@ -254,8 +254,8 @@ test('an online WAL snapshot restores independently with complete rows, schema a
     assert.doesNotThrow(() => checkDatabase(root, (sql) => snapshot.prepare(sql).all()));
     assert.equal(readFileSync(join(restored, '.dev.vars'), 'utf8'), 'BETTER_AUTH_SECRET=test-only-local-secret\n');
     assert.equal(existsSync(join(restored, '.dev.vars.staging.json')), false);
-    assert.equal(readFileSync(join(restored, '.cloudflare/state/v3/r2/bucket/blobs/avatar'), 'utf8'), 'synthetic-avatar-file');
-    const restoredMetadata = new DatabaseSync(join(restored, '.cloudflare/state/v3/r2/bucket/metadata.sqlite'), { readOnly: true });
+    assert.equal(readFileSync(join(restored, '.cloudflare/development/v3/r2/bucket/blobs/avatar'), 'utf8'), 'synthetic-avatar-file');
+    const restoredMetadata = new DatabaseSync(join(restored, '.cloudflare/development/v3/r2/bucket/metadata.sqlite'), { readOnly: true });
     try { assert.equal(restoredMetadata.prepare('SELECT key FROM objects').get().key, 'avatar'); } finally { restoredMetadata.close(); }
     assert.equal(readFileSync(join(restored, 'work/local-preview-accounts.json'), 'utf8'), readFileSync(join(source, 'work/local-preview-accounts.json'), 'utf8'));
 });
@@ -276,98 +276,4 @@ test('snapshots refuse non-local bindings before creating output', async (t) => 
         await assert.rejects(snapshotLocal(source, output), /Local snapshots require/);
         assert.equal(existsSync(output), false);
     }
-});
-
-
-for (const upgrade of [
-    { file: '0014_social_provider_presets.sql', existingType: 'google', types: ['microsoft', 'discord'] },
-    { file: '0015_social_x_telegram.sql', existingType: 'microsoft', types: ['google', 'github', 'microsoft', 'discord', 'x', 'telegram', 'oidc', 'oauth2'] },
-]) test(`${upgrade.file} preserves connection identities, icons, sessions and pending authentication`, (t) => {
-    const database = new DatabaseSync(':memory:');
-    t.after(() => database.close());
-    database.exec('PRAGMA foreign_keys = ON');
-    for (const file of migrationFiles.filter((file) => file < upgrade.file)) database.exec(readFileSync(join(root, 'migrations', file), 'utf8'));
-    addUser(database);
-    database.prepare('INSERT INTO "socialIcon" VALUES (?, ?, NULL)').run('kept-icon', timestamp);
-    const config = JSON.stringify({ clientId: 'existing-client', tenantId: 'common', fields: { subject: 'sub' } });
-    database.prepare('INSERT INTO "socialConnection" ("id", "name", "type", "config", "secret", "enabled", "position", "revision", "createdAt", "updatedAt", "iconId") VALUES (?, ?, ?, ?, ?, 1, 3, 7, ?, ?, ?)')
-        .run('kept-connection', 'Existing connection', upgrade.existingType, config, 'encrypted-secret', iso, iso, 'kept-icon');
-    database.prepare('INSERT INTO "account" ("id", "accountId", "providerId", "userId", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)')
-        .run('kept-identity', 'stable-subject', 'kept-connection', 'fixture-user', iso, iso);
-    database.prepare('INSERT INTO "session" ("id", "expiresAt", "token", "createdAt", "updatedAt", "userId") VALUES (?, ?, ?, ?, ?, ?)')
-        .run('kept-session', '2099-01-01T00:00:00.000Z', 'kept-token', iso, iso, 'fixture-user');
-    database.prepare('INSERT INTO "socialFlow" ("id", "connectionId", "revision", "browserHash", "purpose", "stage", "data", "expiresAt") VALUES (?, ?, 7, ?, ?, ?, ?, ?)')
-        .run('kept-flow', 'kept-connection', 'browser-hash', 'login', 'authorization', 'encrypted-flow', Date.now() + 600_000);
-    const names = ['socialConnection', 'account', 'socialIcon', 'session', 'socialFlow'];
-    const snapshot = () => names.map((name) => database.prepare('SELECT * FROM "' + name + '" ORDER BY "id"').all());
-    const before = snapshot();
-    database.exec('BEGIN');
-    database.exec(readFileSync(join(root, 'migrations', upgrade.file), 'utf8'));
-    database.exec('COMMIT');
-    assert.deepEqual(snapshot(), before);
-    assert.deepEqual(database.prepare('PRAGMA foreign_key_check').all(), []);
-    for (const type of upgrade.types) {
-        database.prepare('INSERT INTO "socialConnection" ("id", "name", "type", "config", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)')
-            .run(type, type, type, JSON.stringify({ clientId: 'new-client', tenantId: 'common', fields: { subject: 'sub' } }), iso, iso);
-    }
-    database.prepare('INSERT INTO "account" ("id", "accountId", "providerId", "userId", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)')
-        .run('microsoft-identity', 'microsoft-subject', 'microsoft', 'fixture-user', iso, iso);
-    assert.equal(database.prepare('SELECT "identityLocked" FROM "socialConnection" WHERE "id" = ?').get('microsoft').identityLocked, 1);
-    assert.throws(() => database.prepare('UPDATE "socialConnection" SET "config" = json_set("config", ?, ?) WHERE "id" = ?').run('$.tenantId', 'organizations', 'microsoft'), /SOCIAL_IDENTITY_CONFIG_LOCKED/);
-    if (upgrade.file === '0015_social_x_telegram.sql') {
-        for (const type of ['x', 'telegram']) {
-            database.prepare('INSERT INTO "account" ("id", "accountId", "providerId", "userId", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)')
-                .run(`${type}-identity`, `${type}-subject`, type, 'fixture-user', iso, iso);
-            assert.equal(database.prepare('SELECT "identityLocked" FROM "socialConnection" WHERE "id" = ?').get(type).identityLocked, 1);
-            assert.throws(() => database.prepare('UPDATE "socialConnection" SET "type" = ? WHERE "id" = ?').run('google', type), /SOCIAL_IDENTITY_CONFIG_LOCKED/);
-            assert.throws(() => database.prepare('UPDATE "socialConnection" SET "config" = json_set("config", ?, ?) WHERE "id" = ?').run('$.clientId', 'replacement-client', type), /SOCIAL_IDENTITY_CONFIG_LOCKED/);
-            assert.throws(() => database.prepare('UPDATE "socialConnection" SET "config" = json_set("config", ?, ?) WHERE "id" = ?').run('$.fields.subject', 'other-id', type), /SOCIAL_IDENTITY_CONFIG_LOCKED/);
-        }
-        const insertSession = database.prepare('INSERT INTO "session" ("id", "expiresAt", "token", "createdAt", "updatedAt", "userId", "socialFlowId") VALUES (?, ?, ?, ?, ?, ?, ?)');
-        assert.throws(() => insertSession.run('premature-session', '2099-01-01T00:00:00.000Z', 'premature-token', iso, iso, 'fixture-user', 'kept-flow'), /SOCIAL_FLOW_EXPIRED/);
-        database.prepare('UPDATE "socialFlow" SET "stage" = ? WHERE "id" = ?').run('verified-email', 'kept-flow');
-        insertSession.run('completed-session', '2099-01-01T00:00:00.000Z', 'completed-token', iso, iso, 'fixture-user', 'kept-flow');
-        assert.equal(database.prepare('SELECT "socialFlowId" FROM "session" WHERE "id" = ?').get('completed-session').socialFlowId, 'kept-flow');
-        assert.deepEqual(database.prepare('PRAGMA foreign_key_check').all(), []);
-    }
-    database.prepare('UPDATE "socialConnection" SET "iconId" = NULL WHERE "id" = ?').run('kept-connection');
-    assert.ok(database.prepare('SELECT "deleteAfter" FROM "socialIcon" WHERE "id" = ?').get('kept-icon').deleteAfter > Date.now());
-});
-
-test('developer application upgrade preserves instance registrations, secrets, grants and disabled state', (t) => {
-    const database = new DatabaseSync(':memory:');
-    t.after(() => database.close());
-    database.exec('PRAGMA foreign_keys = ON');
-    const upgrade = '0016_developer_applications.sql';
-    for (const file of migrationFiles.filter((file) => file < upgrade)) database.exec(readFileSync(join(root, 'migrations', file), 'utf8'));
-    addUser(database);
-    addClient(database, { id: 'kept-client', metadata: { loginflareRedirectOrigins: ['https://example.test'], unrelated: { retained: true } } });
-    addClient(database, { id: 'disabled-client', metadata: { loginflareRedirectOrigins: ['https://example.test'] } });
-    database.prepare('UPDATE "oauthClient" SET "clientSecret" = ?, "disabled" = 1 WHERE "id" = ?').run('existing-secret-hash', 'disabled-client');
-    database.prepare('INSERT INTO "session" ("id", "expiresAt", "token", "createdAt", "updatedAt", "userId") VALUES (?, ?, ?, ?, ?, ?)')
-        .run('kept-session', '2099-01-01T00:00:00.000Z', 'kept-session-token', iso, iso, 'fixture-user');
-    database.prepare('INSERT INTO "oauthRefreshToken" ("id", "token", "clientId", "userId", "sessionId", "authorizationCodeId", "scopes", "expiresAt", "createdAt") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run('kept-refresh', 'kept-refresh-token', 'kept-client', 'fixture-user', 'kept-session', 'kept-code', '["openid","profile"]', '2099-01-01T00:00:00.000Z', iso);
-    database.prepare('INSERT INTO "oauthAccessToken" ("id", "token", "clientId", "userId", "sessionId", "authorizationCodeId", "refreshId", "scopes", "expiresAt", "createdAt") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run('kept-access', 'kept-access-token', 'kept-client', 'fixture-user', 'kept-session', 'kept-code', 'kept-refresh', '["openid","profile"]', '2099-01-01T00:00:00.000Z', iso);
-    database.prepare('INSERT INTO "oauthConsent" ("id", "clientId", "userId", "scopes", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)')
-        .run('kept-consent', 'kept-client', 'fixture-user', '["openid","profile"]', iso, iso);
-    const clients = database.prepare('SELECT * FROM "oauthClient" ORDER BY "id"').all();
-    const tables = ['oauthClientUri', 'oauthAccessToken', 'oauthRefreshToken', 'oauthGrantPolicy', 'oauthConsent', 'session'];
-    const snapshot = () => tables.map((table) => database.prepare(`SELECT * FROM "${table}" ORDER BY rowid`).all());
-    const before = snapshot();
-    database.exec('BEGIN');
-    database.exec(readFileSync(join(root, 'migrations', upgrade), 'utf8'));
-    database.exec('COMMIT');
-    assert.deepEqual(snapshot(), before);
-    for (const original of clients) {
-        const upgraded = database.prepare('SELECT * FROM "oauthClient" WHERE "id" = ?').get(original.id);
-        assert.deepEqual(Object.fromEntries(Object.keys(original).map((key) => [key, upgraded[key]])), Object.fromEntries(Object.entries(original)));
-        assert.equal(upgraded.ownerId, null);
-        assert.equal(upgraded.ownerDisabled, 0);
-        assert.equal(upgraded.adminSuspended, original.disabled ?? 0);
-        assert.equal(upgraded.managementUserId, null);
-        assert.equal(upgraded.managementSessionId, null);
-    }
-    assert.deepEqual(database.prepare('PRAGMA foreign_key_check').all(), []);
 });

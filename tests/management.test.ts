@@ -307,14 +307,9 @@ describe('bounded account and application reads', () => {
         expect(Number(limited.headers.get('retry-after'))).toBeLessThanOrEqual(60);
     });
 
-    it('backfills the URI registry from prepared native metadata and exact logout URLs', async () => {
-        await reset();
-        const index = env.TEST_MIGRATIONS.findIndex((migration) => migration.name.startsWith('0006'));
-        expect(index).toBeGreaterThan(0);
-        await applyD1Migrations(env.DB, env.TEST_MIGRATIONS.slice(0, index));
+    it('projects the registered client origins and exact logout URLs on insertion', async () => {
         await env.DB.prepare('INSERT INTO "oauthClient" ("id", "clientId", "referenceId", "redirectUris", "postLogoutRedirectUris", "metadata", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
             .bind('existing-client', 'existing-client', 'loginflare', '["https://EXAMPLE.test:443/callback"]', '["https://example.test/logout?exact=1"]', '{"loginflareRedirectOrigins":["https://example.test"],"unrelated":"retained"}', date, date).run();
-        await applyD1Migrations(env.DB, env.TEST_MIGRATIONS.slice(index));
         const registry = await env.DB.prepare('SELECT "kind", "value" FROM "oauthClientUri" WHERE "clientId" = ? ORDER BY "kind"').bind('existing-client').all();
         expect(registry.results).toEqual([{ kind: 'post-logout-uri', value: 'https://example.test/logout?exact=1' }, { kind: 'redirect-origin', value: 'https://example.test' }]);
         expect(await env.DB.prepare('SELECT "redirectUris" FROM "oauthClient" WHERE "clientId" = ?').bind('existing-client').first('redirectUris')).toBe('["https://EXAMPLE.test:443/callback"]');
