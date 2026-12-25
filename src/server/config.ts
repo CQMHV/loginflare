@@ -1,22 +1,17 @@
 import { publicAssetsBase } from '../shared/public-assets';
 
-export type Env = Omit<Cloudflare.Env, 'APP_ENV' | 'AUTH_URL' | 'EMAIL_FROM' | 'TURNSTILE_SITE_KEY' | 'PUBLIC_ASSETS_URL' | 'CF_VERSION_METADATA'> & {
+export type Env = Omit<Cloudflare.Env, 'APP_ENV' | 'AUTH_URL' | 'EMAIL_FROM' | 'TURNSTILE_SITE_KEY' | 'PUBLIC_ASSETS_URL'> & {
     APP_ENV: 'development' | 'staging' | 'production';
     AUTH_URL: string;
     EMAIL_FROM: string;
     TURNSTILE_SITE_KEY: string;
     PUBLIC_ASSETS_URL?: string;
     PRIVATE?: R2Bucket;
-    CF_SETUP_TOKEN?: string;
-    SETUP_ORIGIN?: string;
-    SETUP_ADMIN_EMAIL?: string;
-    CF_VERSION_METADATA?: { id: string; tag?: string; timestamp?: string };
     LOGINFLARE_WORKER_NAME?: string;
-    LOGINFLARE_ACCOUNT_ID?: string;
+    LOGINFLARE_INSTANCE_ID?: string;
     LOGINFLARE_BUILD_ID?: string;
     LOGINFLARE_SOURCE_COMMIT?: string;
     LOGINFLARE_RELEASE_VERSION?: string;
-    LOGINFLARE_UPDATE_REPOSITORY?: string;
     requestWork?: { webhooks: boolean };
 };
 

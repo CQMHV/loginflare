@@ -1,5 +1,5 @@
 import { validateConfig, type Env } from './config';
-import { advanceInstallation, handleSetup, instanceEnv, readInstallation, setupPage } from './setup';
+import { handleSetup, instanceEnv, readInstallation, setupPage } from './setup';
 import { admitRequest } from './request-budget';
 import { mediaImageSources } from './public-assets';
 import { requireSchema } from './schema-readiness';
@@ -18,7 +18,7 @@ async function dispatchInner(request: Request, env: Env, ctx: ExecutionContext, 
                 validateConfig(env);
             } else {
                 const row = await readInstallation(env.DB);
-                if (!row?.completedAt || row.step !== 'ready' || row.origin !== url.origin) throw new Error('Not ready');
+                if (!row?.completedAt || row.origin !== url.origin) throw new Error('Not ready');
                 await instanceEnv(env, row, true);
                 await requireSchema(env.DB, row.instanceId + ':' + row.fingerprint, true);
             }
@@ -45,7 +45,7 @@ async function dispatchInner(request: Request, env: Env, ctx: ExecutionContext, 
         const row = await readInstallation(env.DB);
         const canonical = url.origin === row?.origin;
         if (setupApi) return handleSetup(request, env, row);
-        if (row?.step === 'ready') {
+        if (row) {
             if (!canonical && readMethod(request) && !path.startsWith('/api/') && !path.startsWith('/.well-known/')) {
                 return Response.redirect(new URL(row.completedAt ? '/' : '/setup', row.origin), 302);
             }
@@ -91,7 +91,6 @@ export async function dispatch(request: Request, env: Env, ctx: ExecutionContext
 
 export async function runScheduled(env: Env, task: (env: Env) => Promise<unknown>): Promise<void> {
     if (env.APP_ENV === 'development') { await task(env); return; }
-    if (env.CF_SETUP_TOKEN) await advanceInstallation(env);
     const row = await readInstallation(env.DB);
     if (row?.completedAt) {
         await requireSchema(env.DB, row.instanceId + ':' + row.fingerprint);
