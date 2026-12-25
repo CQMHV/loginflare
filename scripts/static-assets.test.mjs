@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const runtimeRequire = createRequire(await realpath(join(root, 'node_modules/@cloudflare/vitest-plugin/package.json')));
 const { Miniflare, Log, LogLevel, convertV4MiniflareOptions } = runtimeRequire('miniflare');
-const production = JSON.parse(await readFile(join(root, 'wrangler.jsonc'), 'utf8'));
+const production = JSON.parse(await readFile(join(root, 'scripts/installer/wrangler.build.jsonc'), 'utf8'));
 const local = JSON.parse(await readFile(join(root, 'wrangler.local.jsonc'), 'utf8'));
 
 test('public files bypass the Worker while HTML, API and protocol routes still invoke it', async (t) => {

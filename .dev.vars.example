@@ -1,4 +1,0 @@
-# Cloudflare deployment inputs. Keep actual values in Worker Secrets.
-SETUP_ORIGIN=
-SETUP_ADMIN_EMAIL=
-CF_SETUP_TOKEN=

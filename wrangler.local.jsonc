@@ -59,8 +59,5 @@
             "bucket_name": "loginflare-development-avatars",
             "remote": false
         }
-    ],
-    "version_metadata": {
-        "binding": "CF_VERSION_METADATA"
-    }
+    ]
 }

@@ -62,7 +62,7 @@ export async function snapshotLocal(root, output, stateRoot, allowEmpty = false)
     if (settings.r2_buckets?.some((bucket) => bucket.remote !== false)) throw new Error('Local snapshots require explicit local R2 bindings.');
     const destination = resolve(output ?? join(root, 'work/backups', new Date().toISOString().replaceAll(':', '-')));
     await mkdir(destination, { recursive: true });
-    const state = join(stateRoot ?? join(root, '.cloudflare/state'), 'v3');
+    const state = join(stateRoot ?? join(root, '.cloudflare/development'), 'v3');
     const files = [];
     // R2 includes SQLite metadata and blobs. Back up the databases, never their WAL files.
     for (const store of ['d1', 'r2']) {

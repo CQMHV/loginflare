@@ -6,7 +6,7 @@ import { snapshotLocal } from './local-snapshot.mjs';
 import { buildMigrationBundle } from './migration-bundle.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const localState = resolve(process.env.LOGINFLARE_LOCAL_STATE ?? resolve(root, '.cloudflare/state'));
+const localState = resolve(process.env.LOGINFLARE_LOCAL_STATE ?? resolve(root, '.cloudflare/development'));
 const usage = `Local development only:
   pnpm db:migrate
   pnpm db:check

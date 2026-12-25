@@ -198,7 +198,9 @@ try {
     for (const size of options.sizes) {
         const sizeDirectory = join(directory, `users-${size}`);
         await mkdir(sizeDirectory);
-        const state = join(sizeDirectory, '.cloudflare/state/v3/d1');
+        // Miniflare adds each store name itself. Leave room for SQLite sidecars on Windows.
+        const stateRoot = join(sizeDirectory, 'state');
+        const state = join(stateRoot, 'v3');
         await writeFile(join(sizeDirectory, 'wrangler.local.jsonc'), JSON.stringify({ vars: { APP_ENV: 'development', AUTH_URL: origin }, d1_databases: [{ binding: 'DB', database_id: databaseId, remote: false }] }));
         await writeFile(join(sizeDirectory, '.dev.vars'), `BETTER_AUTH_SECRET=${secret}\n`, { mode: 0o600 });
         let mf = miniflare(state);
@@ -207,7 +209,7 @@ try {
             const binding = await mf.getD1Database('DB');
             await binding.exec('CREATE TABLE __scaleBootstrap (id INTEGER)');
             await mf.dispose();
-            const databaseFile = await findSqlite(state);
+            const databaseFile = await findSqlite(join(state, 'd1'));
             const fixture = seed(databaseFile, size);
             const result = { users: size, fixture, databaseBytes: (await stat(databaseFile)).size, operations: [] };
             report.sizes.push(result);
@@ -369,7 +371,7 @@ try {
             refreshTokens[0] = refreshed.refresh_token;
             result.maintenance.liveSessionAndGrantPreserved = true;
             await mf.dispose();
-            const snapshot = await snapshotLocal(sizeDirectory, join(sizeDirectory, 'snapshot'));
+            const snapshot = await snapshotLocal(sizeDirectory, join(sizeDirectory, 'snapshot'), stateRoot);
             const manifest = JSON.parse(await readFile(join(snapshot.destination, 'manifest.json'), 'utf8'));
             const restored = join(sizeDirectory, 'restored');
             for (const file of manifest.files) {
@@ -378,7 +380,7 @@ try {
                 await copyFile(join(snapshot.destination, file), target);
             }
             const databaseRelative = relative(state, databaseFile).replaceAll('\\', '/');
-            const restoredDatabase = new DatabaseSync(join(restored, 'd1', databaseRelative), { readOnly: true });
+            const restoredDatabase = new DatabaseSync(join(restored, databaseRelative), { readOnly: true });
             try {
                 const integrity = restoredDatabase.prepare('PRAGMA integrity_check').get().integrity_check;
                 const users = restoredDatabase.prepare('SELECT count(*) AS count FROM user').get().count;
@@ -390,7 +392,7 @@ try {
             } finally { restoredDatabase.close(); }
             const restoredSecret = /^BETTER_AUTH_SECRET=(.+)$/m.exec(await readFile(join(restored, '.dev.vars'), 'utf8'))?.[1];
             if (!restoredSecret) throw new Error('Restored local authentication secret is missing.');
-            mf = miniflare(join(restored, 'd1'), restoredSecret);
+            mf = miniflare(restored, restoredSecret);
             const restoredIdentity = await (await checked('/api/auth/get-session', { cookie })).json();
             if (restoredIdentity?.user?.id !== userId(0) || restoredIdentity?.session?.id !== stillSignedIn.session.id) throw new Error('Restored database did not accept the original signed session cookie.');
             const restoredTokens = await (await checked('/api/auth/oauth2/token', { method: 'POST', headers: { Origin: new URL(callback).origin }, form: { grant_type: 'refresh_token', client_id: nativeClient, refresh_token: refreshTokens[0] } })).json();

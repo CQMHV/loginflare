@@ -4,7 +4,6 @@ dist/
 .cloudflare/
 .dev.vars
 .dev.vars.*
-!.dev.vars.example
 .env
 .env.*
 !.env.example
@@ -16,4 +15,4 @@ work/
 worker-configuration.d.ts
 
 !.dev.vars.local.example
-wrangler.private.jsonc
+*.private.jsonc
