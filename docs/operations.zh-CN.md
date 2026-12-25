@@ -4,6 +4,8 @@
 
 `GET /api/health` 只检查 Worker 在线，不访问 D1 或 R2。`GET /api/readiness` 在正式域名上的实例能读取 D1 和当前私有密钥材料时返回 200，否则返回不含配置细节的 503；它绕过正常的 30 秒材料缓存。探测应设置合理间隔，例如每分钟一次。它不发送邮件、不调用 Turnstile，也不检查媒体投递。未完成安装的实例不就绪。
 
+安装页或登录页出现内容安全策略（CSP）错误时，先看浏览器拦截的地址。字体应从登录域名的 `/assets/` 加载，拦截 `data:font` 表示构建产物中存在内嵌字体。Cloudflare 可能在 Worker 返回 HTML 后注入 [Web Analytics](https://developers.cloudflare.com/web-analytics/get-started/) 或 [JavaScript Detections](https://developers.cloudflare.com/cloudflare-challenges/challenge-types/javascript-detections/) 脚本。请检查站点配置和依赖这些脚本的规则，保留登录页仅允许同源脚本的限制。
+
 生产环境为所有返回 5xx 的 `/api/` 请求写入 `http_request` 结构化日志，对其他 `/api/` 响应采样 1%。使用请求 ID 排查故障；采样日志不能计算精确登录转化率。认证审计区分未完成 MFA 和已完成登录，正常的认证拒绝不属于服务故障。
 
 `durationMs` 从 Worker 入口计至响应创建，包含安装状态解析与浏览器账号选择；不包含后台 `waitUntil` 投递和响应体传输。它不是浏览器 TTFB，也不是单独的数据库耗时。

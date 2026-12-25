@@ -4,6 +4,8 @@
 
 `GET /api/health` reports Worker liveness without accessing D1 or R2. `GET /api/readiness` returns 200 only when the canonical installed instance can read D1 and its current private key material; failures return 503 with no configuration details. It bypasses the normal 30-second key-material cache. Poll readiness at a bounded interval (for example once a minute). It does not send email, call Turnstile or verify media delivery. An incomplete installation is not ready.
 
+If a setup or login page reports a Content Security Policy violation, check the blocked URL first. Fonts should load from the login host under `/assets/`. A blocked `data:font` URL indicates a build issue. Cloudflare can inject [Web Analytics](https://developers.cloudflare.com/web-analytics/get-started/) or [JavaScript Detections](https://developers.cloudflare.com/cloudflare-challenges/challenge-types/javascript-detections/) after the Worker returns HTML. Check the zone settings and any rules that depend on these scripts. Keep the login page’s script policy restricted to its own origin.
+
 In production, LoginFlare emits structured `http_request` events for all `/api/` responses with a 5xx status and samples other `/api/` responses at 1%. Use request IDs to investigate failures. These sampled logs cannot supply an exact authentication conversion rate. Authentication audit events distinguish incomplete MFA from completed sign-in. Expected 4xx authentication refusals are not service outages.
 
 `durationMs` measures the Worker entry through response creation, including installation resolution and browser-account selection; it excludes background `waitUntil` delivery and response-body streaming. It is not browser TTFB or a database-only timing.
