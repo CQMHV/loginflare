@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import type { UpdateStatus } from '../shared/releases';
+import { installerName, installerPlatforms, upstreamRepository, type UpdateStatus } from '../shared/releases';
 import { useResource } from './data';
 import { Button } from './material';
 
@@ -28,12 +28,14 @@ export function VersionUpdates() {
                 {data && <p>{t('updates.installed', { version: data.currentVersion })}{data.currentCommit && <> · <code>{data.currentCommit.slice(0, 12)}</code></>}</p>}
                 <p role="status">{t(`updates.${status}`, { version: data?.availableVersion })}</p>
                 {status === 'unavailable' && <div><Button className="secondary" busy={isFetching} onClick={() => { void refetch(); }}>{t('tryAgain')}</Button></div>}
-                {data?.status === 'available' && <>
-                    {data.actionUrl ? <p><a href={data.actionUrl}>{t('updates.prepare')}</a> · {t('updates.confirmOnGitHub')}</p>
-                        : <p>{t('updates.repositoryMissing')}</p>}
+                {data?.workerName && <p>Worker · <code>{data.workerName}</code></p>}
+                {data?.status === 'available' && data.availableVersion && <>
+                    <p>{t('updates.instructions')}</p>
+                    <ul>{Object.entries(installerPlatforms).map(([platform, label]) => <li key={platform}>
+                        <a rel="noreferrer" href={`https://github.com/${upstreamRepository}/releases/download/v${data.availableVersion}/${installerName(data.availableVersion!, platform)}`}>{label}</a>
+                    </li>)}</ul>
                 </>}
                 {data?.releaseUrl && <p><a href={data.releaseUrl}>{t('updates.releaseNotes')}</a></p>}
-                {data?.status === 'available' && !data.actionUrl && <p><a href="https://github.com/CQMHV/loginflare/blob/main/docs/upgrading.md">{t('updates.configure')}</a></p>}
             </div>
         </section>
     </>;

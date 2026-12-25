@@ -1,5 +1,18 @@
 export const upstreamRepository = 'CQMHV/loginflare';
-export const updateWorkflow = 'prepare-update.yml';
+export const installerPlatforms = {
+    'windows-x64': 'Windows · x64',
+    'macos-arm64': 'macOS · Apple Silicon',
+    'macos-x64': 'macOS · Intel',
+    'linux-x64': 'Linux · x64',
+    'linux-arm64': 'Linux · ARM64',
+    portable: 'Node.js · 24+',
+} as const;
+
+export function installerName(version: string, platform: string): string {
+    if (!stableVersion(version) || !Object.hasOwn(installerPlatforms, platform)) throw new Error('Invalid installer target.');
+    const suffix = platform === 'portable' ? '.mjs' : `-${platform}${platform === 'windows-x64' ? '.exe' : ''}`;
+    return `loginflare-${version}${suffix}`;
+}
 
 export function stableVersion(value: unknown): value is string {
     return typeof value === 'string' && /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/.test(value);
@@ -14,16 +27,11 @@ export function newerVersion(target: string, current: string): boolean {
     return false;
 }
 
-export function updateRepository(value: unknown): string | null {
-    if (typeof value !== 'string') return null;
-    return /^[a-z\d][a-z\d-]{0,38}\/(?!\.{1,2}$)[a-z\d_.-]{1,100}$/i.test(value) && value.toLowerCase() !== upstreamRepository.toLowerCase() ? value : null;
-}
-
 export type UpdateStatus = {
     currentVersion: string;
     currentCommit: string | null;
     status: 'available' | 'current' | 'unpublished' | 'unavailable';
     availableVersion: string | null;
     releaseUrl: string | null;
-    actionUrl: string | null;
+    workerName: string | null;
 };

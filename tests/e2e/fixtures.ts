@@ -51,7 +51,7 @@ export const test = base.extend({
 
 export async function mockAdminUpdates(context: BrowserContext) {
     const update: UpdateStatus = { currentVersion: '0.0.0', currentCommit: null, status: 'unpublished',
-        availableVersion: null, releaseUrl: null, actionUrl: null };
+        availableVersion: null, releaseUrl: null, workerName: null };
     await context.route(`${testOrigin}/api/admin/updates`, (route) => route.fulfill({ json: update }));
 }
 

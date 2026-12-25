@@ -1,5 +1,5 @@
 import manifest from '../../release.json';
-import { newerVersion, stableVersion, updateRepository, updateWorkflow, upstreamRepository, type UpdateStatus } from '../shared/releases';
+import { newerVersion, stableVersion, upstreamRepository, type UpdateStatus } from '../shared/releases';
 import type { Env } from './config';
 
 const releasesPage = `https://github.com/${upstreamRepository}/releases`;
@@ -34,7 +34,6 @@ const latestRelease = releaseFeed();
 export async function readUpdateStatus(env: Env, check = latestRelease): Promise<UpdateStatus> {
     const currentVersion = stableVersion(env.LOGINFLARE_RELEASE_VERSION) ? env.LOGINFLARE_RELEASE_VERSION : manifest.version;
     const currentCommit = /^[a-f0-9]{40}$/.test(env.LOGINFLARE_SOURCE_COMMIT ?? '') ? env.LOGINFLARE_SOURCE_COMMIT! : null;
-    const repository = updateRepository(env.LOGINFLARE_UPDATE_REPOSITORY);
     const latest: Latest = env.APP_ENV === 'development' ? { status: 'unpublished' } : await check();
     const available = latest.status === 'published' && newerVersion(latest.version, currentVersion);
     const availableVersion = available && latest.status === 'published' ? latest.version : null;
@@ -42,6 +41,6 @@ export async function readUpdateStatus(env: Env, check = latestRelease): Promise
         currentVersion, currentCommit, availableVersion,
         status: available ? 'available' : latest.status === 'published' ? 'current' : latest.status,
         releaseUrl: availableVersion ? `${releasesPage}/tag/v${availableVersion}` : releasesPage,
-        actionUrl: available && repository ? `https://github.com/${repository}/actions/workflows/${updateWorkflow}` : null,
+        workerName: env.LOGINFLARE_WORKER_NAME ?? null,
     };
 }

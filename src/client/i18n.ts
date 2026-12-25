@@ -18,9 +18,8 @@ const enUS = {
     updates: {
         title: 'Version updates', installed: 'Installed version {{version}}', available: 'Version {{version}} is available.',
         current: 'You are on the latest release.', unpublished: 'No official release is available to check.', checking: 'Checking for updates…',
-        unavailable: 'Unable to check for updates right now.', details: 'View update', prepare: 'Prepare update on GitHub',
-        confirmOnGitHub: 'Select Run workflow to create a pull request for review.', releaseNotes: 'Release notes',
-        repositoryMissing: 'The installation repository was not detected. Configure its GitHub repository to prepare an update.', configure: 'Configure updates',
+        unavailable: 'Unable to check for updates right now.', details: 'View update', releaseNotes: 'Release notes',
+        instructions: 'Download and verify the new installer on your computer. Choose Update, then review the plan for this Worker. Keep your Cloudflare token in the local installer.',
     },
     webhooks: webhooksEn,
     passkeys: passkeysEn,
@@ -307,9 +306,8 @@ const zhCN: typeof enUS = {
     updates: {
         title: '版本更新', installed: '当前版本 {{version}}', available: '新版本 {{version}} 已发布。',
         current: '当前已是最新正式版本。', unpublished: '暂无可检查的正式版本。', checking: '正在检查更新…',
-        unavailable: '暂时无法检查更新。', details: '查看更新', prepare: '前往 GitHub 准备更新',
-        confirmOnGitHub: '点击「Run workflow」创建升级 PR，供维护者审阅。', releaseNotes: '版本说明',
-        repositoryMissing: '未识别到安装仓库。设置下游 GitHub 仓库后即可准备更新。', configure: '配置更新',
+        unavailable: '暂时无法检查更新。', details: '查看更新', releaseNotes: '版本说明',
+        instructions: '在电脑上下载并校验新版本安装器，选择「更新」，核对当前 Worker 的更新计划。仅在本机安装器中填写 Cloudflare 令牌。',
     },
     webhooks: webhooksZh,
     passkeys: passkeysZh,
