@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Loginflare</title>
+    <link rel="icon" href="/favicon.svg">
+    <link rel="stylesheet" href="/installer.css">
+    <script defer src="/installer.js"></script>
+</head>
+<body>
+    <header>
+        <div class="brand"><img src="/favicon.svg" alt="" width="34" height="34">Loginflare <span id="version"></span></div>
+        <button id="language" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>
+            <span>简体中文</span>
+        </button>
+    </header>
+    <main>
+        <aside>
+            <ol id="steps">
+                <li><span>1</span><b data-text="instance"></b></li>
+                <li><span>2</span><b data-text="review"></b></li>
+                <li><span>3</span><b data-text="deploy"></b></li>
+                <li><span>4</span><b data-text="finish"></b></li>
+            </ol>
+            <div class="local">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg>
+                <strong data-text="private"></strong>
+                <p data-text="privacy"></p>
+            </div>
+        </aside>
+        <article>
+            <h1 tabindex="-1"></h1>
+            <div id="failure" role="alert" hidden><strong></strong><p></p><code></code></div>
+            <form method="post" id="connection" autocomplete="off" hidden>
+                <fieldset>
+                    <div class="modes">
+                        <label><input type="radio" name="mode" value="install" checked><span data-text="install"></span></label>
+                        <label><input type="radio" name="mode" value="update"><span data-text="update"></span></label>
+                    </div>
+                    <p class="intro" id="intro"></p>
+                    <div class="row">
+                        <label><span data-text="account"></span><input name="account" required maxlength="32" spellcheck="false" autocapitalize="none"></label>
+                        <label><span data-text="worker"></span><input name="worker" required maxlength="42" placeholder="loginflare" spellcheck="false" autocapitalize="none"></label>
+                    </div>
+                    <div class="row" id="new">
+                        <label><span data-text="domain"></span><input name="domain" required maxlength="253" placeholder="auth.example.com" spellcheck="false" autocapitalize="none"></label>
+                        <label><span data-text="email"></span><input name="email" type="email" required maxlength="254" placeholder="admin@example.com"></label>
+                    </div>
+                    <label><span data-text="token"></span><input type="password" name="credential" required maxlength="4096" autocomplete="off" spellcheck="false"></label>
+                    <details>
+                        <summary data-text="permissions"></summary>
+                        <p id="scopes"></p>
+                        <a href="https://dash.cloudflare.com/profile/api-tokens" rel="noreferrer" target="_blank" data-text="create"></a>
+                    </details>
+                    <div class="actions"><button type="submit" class="primary"><span data-text="check"></span> →</button></div>
+                </fieldset>
+            </form>
+            <section id="preview" hidden>
+                <p class="intro" id="description"></p>
+                <dl></dl>
+                <p id="impact"></p>
+                <div class="actions">
+                    <button type="button" id="back" data-text="back"></button>
+                    <button type="button" id="confirm" class="primary"></button>
+                </div>
+            </section>
+            <section id="running" aria-live="polite" hidden>
+                <progress></progress>
+                <p id="stage"></p>
+                <small data-text="keepOpen"></small>
+            </section>
+            <section id="result" hidden>
+                <p id="outcome"></p>
+                <a id="visit" class="primary" target="_blank" rel="noreferrer"></a>
+            </section>
+            <p id="status" role="status"></p>
+        </article>
+    </main>
+    <footer><span data-text="expiry"></span><button type="button" id="close" data-text="close"></button></footer>
+</body>
+</html>

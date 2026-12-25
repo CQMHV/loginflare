@@ -14,6 +14,8 @@ export const sample = {
     config: JSON.parse(read('wrangler.build.jsonc')),
     modules: [{ path: 'index.js', body: Buffer.from('export default {};').toString('base64') }],
     assets: ['index.html', 'other.txt'].map((path) => ({ path, type: 'text/plain', body: Buffer.from(path).toString('base64') })),
+    ui: Object.fromEntries(['index.html', 'installer.css', 'installer.js', 'favicon.svg'].map((file) =>
+        [file, read(file === 'favicon.svg' ? '../../public/favicon.svg' : 'ui/' + file)])),
 };
 sample.config.assets._headers = read('../../public/_headers');
 
