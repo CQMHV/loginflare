@@ -34,7 +34,9 @@
         "setup:local": "node scripts/setup-local.mjs",
         "check": "pnpm typecheck && pnpm test && pnpm test:ops && pnpm build && pnpm build:examples",
         "release:check": "node scripts/pack-release.mjs --check",
-        "release:pack": "node scripts/pack-release.mjs"
+        "release:pack": "node scripts/pack-release.mjs",
+        "release:native": "node scripts/build-native.mjs",
+        "test:distribution": "node --test scripts/distribution.test.mjs"
     },
     "dependencies": {
         "@better-auth/oauth-provider": "1.7.16",

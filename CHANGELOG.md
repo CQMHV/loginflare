@@ -1,57 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
-- Update Better Auth, Hono, React Router, Vite and Cloudflare tooling for security fixes. Upgrade tests now build each historical Worker with its own locked dependencies.
-- Reduce database round trips and OAuth initialization on paginated browser routes while checking the current session and permissions on every request.
-- Avoid a full session scan when signing in again on a browser with existing accounts. Collect expired, unreferenced business events in small batches with fewer pauses while retaining delivery history and retry rules.
-- Give active expiry queues more of the maintenance budget and yield between backlogged pages so foreground requests can run. Use smaller batches of expired rate-limit keys when the initial checks are slow or the task takes longer to resume between batches. Request limits and expiry times stay the same. Apply `0028_security_proof_session.sql` before promoting this Worker so session deletion can find dependent security proofs by index.
+- Install Loginflare on a new Cloudflare hostname from a single download. Choose the Windows, macOS or Linux executable, or the portable Node.js module. Each contains the same Worker, assets, database schema and local installer.
+- Review the target and pending changes before writing to Cloudflare. The installer keeps the API token on the operator's machine and sends it only to the Cloudflare API. The deployed application accepts no provisioning credentials.
+- Verify the running build, storage, database and login domain after deployment. Open the setup link and confirm the first administrator by email. The administration page links to packages for future releases.
+- **Fresh installations only.** This version starts a new database history. Use a new Worker and an unused hostname. There is no import or in-place upgrade from earlier installations. Keep any existing service separate.
+- Update authentication and build dependencies. Reduce database round trips in account lists, avoid scanning all sessions during sign-in and improve background cleanup under load.
 
-## 0.1.2
-
-- Keep browser extension prompts and the rest of the page interactive while Loginflare dialogs are open. This includes passkey registration, confirmation dialogs and image cropping.
-- Keep dialogs, application menus and the account switcher open when users click outside them.
-- This release adds no database migrations.
-
-## 0.1.1
-
-- Create downstream upgrade commits as `github-actions[bot]` with GitHub's Verified signature. Verify the commit's signature, source tree, and downstream parent before opening or reusing the upgrade PR.
-- Installations on 0.1.0 can use a maintainer-signed review branch to adopt the updated workflow code before using bot-signed upgrades. This release adds no database migrations.
-
-## 0.1.0
-
-- Use the same release build for the Cloudflare deployment button and explicit production builds. Complete first-admin setup through the installation page.
-- Show published updates in the admin console. A downstream maintainer can run the GitHub workflow to prepare a reviewable pull request from a fixed release tag, preserving downstream files and migration history.
-- Keep downstream Fork deployments automatic after setup. Validate the selected Wrangler configuration during the deployment build, preflight resource ownership and migration history, verify schema before publication, and confirm the intended Worker build after promotion.
-- Ship optional status, read-only planning, apply and verification tools with source releases. Preserve custom migration approvals, instance keys and existing D1/R2 bindings; record recoverable publication stages separately from applied migrations.
-- Use the selected Wrangler file and environment for remote preflight. Resume unfinished avatar URL updates after switching off R2 direct delivery.
-- Register online approvals for migrations 0024–0027 with real old/new Worker regression coverage from the managed 23- and 27-migration baselines. Cache required-migration checks per installed instance and fail business readiness when schema upgrades are missing.
-- Prepare versioned source packages, checksums, upgrade notes and a manually triggered draft-release workflow gated by full CI. The upstream workflow does not deploy a service.
-
-- Return an explicit passkey-unavailable 400 for interrupted MFA, including final session-insert races; retain 503 for actual storage failures.
-- Classify authentication service failures by request ID without raw error logging. Report Turnstile outages separately with localized retry guidance and preserve normal verification refusals.
-
-- Preserve the exact passkey source across TOTP/recovery-code login and reject removed credentials at the final session insert. Require pending MFA challenges without an authentication source to restart sign-in after upgrading.
-- Recover expired webhook leases as uncertain attempts instead of cancelling live subscriptions; fence completion writes by lease ownership and expiry.
-- Avoid default R2 bucket name collisions for long Worker names while preserving existing bindings and explicit resource names.
-
-- Replace browser maintenance upgrades with reviewed CLI releases and a fingerprinted first-installation flow. Keep private instance configuration and authentication material in a separate private R2 bucket; require migration 0023 and the new installation inputs.
-- Retire the old browser maintenance endpoints. The new installation flow does not adopt databases from that earlier flow; existing operators must review the documented upgrade and recovery boundary before rollout.
-
-- Add administrator-managed signed account webhooks with a transactional D1 outbox, leased at-least-once delivery, bounded retries/history cleanup and manual redelivery. Migration 0027 is required.
-- Add independent Workers examples for signature-verified deduplicated webhook inboxes and durable audit export using the existing read-only Management API.
-
-- Add passkey enrollment, naming, renaming, removal and sign-in using the official version-matched Better Auth plugin. Keep verified-account policy, TOTP, browser account selection and OAuth continuation.
-- Bind enrollment to the exact session and reauthentication, atomically consume challenges, and guard credential deletion, final session creation and counter updates. Include credentials in account cleanup and native snapshot recovery verification. Migration 0026 is required.
-
-- Add ordinary-user account deletion with signed impact previews, password/provider reauthentication, enabled MFA and explicit confirmation of owned applications.
-- Freeze the account and applications atomically, then use leased, resumable maintenance batches to remove credentials and associated data; preserve 90-day security audit retention and R2 deletion retries.
-- Reject old email-verification links for a later account registered with the same address. Migration 0025 is required before activating these endpoints.
-
-- Separate Worker liveness (`/api/health`) from uncached dependency readiness (`/api/readiness`).
-- Rotate RS256 signing keys every 90 days, retaining old public keys for a 48-hour verification grace period. Existing keys receive a deadline through migration 0024.
-- Validate the upstream MFA hook contract before extending its login coverage.
-- Add SHA-256 manifests and explicit verification for newly created local snapshots.
-- Document vulnerability reporting, contribution and release requirements.
-- Replace the process-local Web client with a Hono/Workers application using encrypted D1 sessions and cross-isolate refresh coordination; keep the local HTTPS launch command.
-- Convert the SPA to React with a single renewal coordinator for manual and timed refresh.
+Read the [installation guide](https://github.com/CQMHV/loginflare/blob/v0.2.0/docs/deployment.md) and [recovery instructions](https://github.com/CQMHV/loginflare/blob/v0.2.0/docs/upgrading.md) before running a package. Verify the file and its GitHub attestation first.
