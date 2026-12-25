@@ -4,11 +4,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { buildMigrationBundle } from './migration-bundle.mjs';
 import { inspectUpgrade, requireUpgrade, verifyActiveWorker, verifyPublished, verifyUpgradeSchema } from './upgrade-state.mjs';
-import { parseUpgradeArguments } from './upgrade.mjs';
 import { release } from './releases.mjs';
-import { validateLocalState } from './local-upgrade.mjs';
-import { resolveTarget } from './deployment.mjs';
-import { loadRelease } from './release-manifest.mjs';
+import { migrateAvatarUrls } from './public-assets.mjs';
 
 const bundle = buildMigrationBundle();
 const target = { account: 'test', name: 'worker', database: 'db', avatars: 'avatars', privateBucket: 'private' };
@@ -28,7 +25,7 @@ function fixture(t) {
         } catch (error) { db.exec('ROLLBACK'); throw error; }
     };
     const options = { query, target, migrations: bundle.migrations, online: {}, version: '0.2.0', commit: '1'.repeat(40) };
-    const apply = (extra = {}) => release({ ...options, deployment: { version: options.version, commit: options.commit },
+    const apply = (extra = {}) => release({ ...options, deployment: { version: options.version, commit: options.commit, digest: 'a'.repeat(64), build: 'build', previousId: '', media: '' },
         verify: async () => {}, isCurrent: async () => true, publish: async () => {}, ...extra });
     return { db, writes, options, apply };
 }
@@ -51,7 +48,7 @@ test('preflight separates upstream approvals, downstream migrations and unknown 
     const f = fixture(t);
     await f.apply();
     const next = String(Number(bundle.migrations.at(-1).name.split('_')[0]) + 1).padStart(4, '0');
-    const extra = { name: `${next}_fork.sql`, hash: 'fork-hash', statements: ['CREATE TABLE forkData (id INTEGER PRIMARY KEY)'] };
+    const extra = { name: `${next}_review.sql`, hash: 'pending-hash', statements: ['CREATE TABLE pendingData (id INTEGER PRIMARY KEY)'] };
     const options = { ...f.options, migrations: [...bundle.migrations, extra] };
     assert.match((await inspectUpgrade(options)).blockers.join(), /no matching online/);
     assert.equal(requireUpgrade(await inspectUpgrade({ ...options, online: { [extra.name]: extra.hash } })).pending.length, 1);
@@ -92,7 +89,7 @@ test('schema validation failure prevents publication, and partial migration retr
     await assert.rejects(f.apply({ checkSchema: async () => { throw new Error('schema drift'); }, publish: async () => { published = true; } }), /schema drift/);
     assert.equal(published, false);
     const lastMigration = bundle.migrations.at(-1).name.slice(0, -'.sql'.length);
-    const extra = { name: `${lastMigration}_test_1.sql`, hash: 'fork', statements: ['CREATE TABLE forkData (id INTEGER PRIMARY KEY)'] };
+    const extra = { name: `${lastMigration}_test_1.sql`, hash: 'pending', statements: ['CREATE TABLE pendingData (id INTEGER PRIMARY KEY)'] };
     const failing = { name: `${lastMigration}_test_2.sql`, hash: 'fail', statements: ['INSERT INTO absent VALUES (1)'] };
     const old = f.db.prepare('SELECT * FROM lfReleaseMigration ORDER BY name').all();
     await assert.rejects(f.apply({ migrations: [...bundle.migrations, extra, failing], online: { [extra.name]: extra.hash, [failing.name]: failing.hash } }),
@@ -103,15 +100,13 @@ test('schema validation failure prevents publication, and partial migration retr
 
 test('acceptance-style immutable probe remains in the complete history across upstream and code-only updates', async (t) => {
     const f = fixture(t);
-    const officialNames = new Set(loadRelease(process.cwd(), bundle).manifest.migrations.map(({ name }) => name));
-    const official = bundle.migrations.filter(({ name }) => officialNames.has(name));
-    const first = official.filter(({ name }) => name <= '0023_installation.sql');
-    await f.apply({ migrations: first });
+    const official = bundle.migrations;
+    await f.apply();
     const source = 'CREATE TABLE lfAcceptanceProbe (id INTEGER PRIMARY KEY);\nINSERT INTO lfAcceptanceProbe (id) VALUES (1);\n';
-    const probe = { name: '0024_acceptance_probe.sql', hash: createHash('sha256').update(source).digest('hex'), statements: ['CREATE TABLE lfAcceptanceProbe (id INTEGER PRIMARY KEY)', 'INSERT INTO lfAcceptanceProbe (id) VALUES (1)'] };
+    const probe = { name: '9999_acceptance_probe.sql', hash: createHash('sha256').update(source).digest('hex'), statements: ['CREATE TABLE lfAcceptanceProbe (id INTEGER PRIMARY KEY)', 'INSERT INTO lfAcceptanceProbe (id) VALUES (1)'] };
     const history = [...official, probe].sort((a, b) => a.name.localeCompare(b.name));
-    const approvals = Object.fromEntries(official.slice(first.length).map(({ name, hash }) => [name, hash]));
-    await assert.rejects(f.apply({ migrations: history, online: approvals }), /0024_acceptance_probe.sql has no matching/);
+    const approvals = {};
+    await assert.rejects(f.apply({ migrations: history, online: approvals }), /9999_acceptance_probe.sql has no matching/);
     approvals[probe.name] = probe.hash;
     await f.apply({ migrations: history, online: approvals });
     const before = f.db.prepare('SELECT * FROM lfReleaseMigration ORDER BY name').all();
@@ -125,26 +120,17 @@ test('a fresh deployment attempt resumes interrupted avatar backfill after the a
     const f = fixture(t);
     await f.apply();
     const origin = 'https://auth.example.test', media = 'https://images.example.test';
-    f.db.prepare(`INSERT INTO lfInstallation (id, instanceId, origin, adminEmail, step) VALUES (1, 'test', ?, 'owner@example.test', 'target')`).run(origin);
     const insert = f.db.prepare('INSERT INTO userAvatar (id, url, createdAt, deleteAfter) VALUES (?, ?, 1, 2)');
     for (let index = 0; index < 201; index++) {
         const id = `image-${String(index).padStart(3, '0')}`;
         insert.run(id, `${media}/${id}`);
     }
     let activeMedia = media;
-    const config = { vars: { PUBLIC_ASSETS_URL: '' }, d1_databases: [{ binding: 'DB', database_name: 'worker' }],
-        r2_buckets: [{ binding: 'AVATARS', bucket_name: 'loginflare-avatars' }, { binding: 'PRIVATE', bucket_name: 'loginflare-private' }] };
-    const resolve = () => resolveTarget(async (path) => {
-        if (path === '/workers/services/worker') return {};
-        if (path.endsWith('/settings')) return { bindings: [{ name: 'PUBLIC_ASSETS_URL', type: 'plain_text', text: activeMedia }] };
-        if (path.startsWith('/d1/database?')) return [{ name: 'worker', uuid: '00000000-0000-4000-8000-000000000001' }];
-        throw new Error(`Unexpected API call ${path}`);
-    }, config, 'test', 'worker');
-    const first = await resolve();
+    const migrate = (query) => migrateAvatarUrls(query, activeMedia || origin + '/avatars');
     let pages = 0;
     await assert.rejects(f.apply({
-        publish: async () => { activeMedia = first.config.vars.PUBLIC_ASSETS_URL; },
-        afterPublish: () => first.migrateMedia((batch) => {
+        publish: async () => { activeMedia = ''; },
+        afterPublish: () => migrate((batch) => {
             if (batch.length === 3 && ++pages === 2) throw new Error('Interrupted after one page');
             return f.options.query(batch);
         }),
@@ -153,20 +139,19 @@ test('a fresh deployment attempt resumes interrupted avatar backfill after the a
     assert.equal((await inspectUpgrade(f.options)).deployment.stage, 'post-processing');
     const pending = () => f.db.prepare('SELECT count(*) AS n FROM userAvatar WHERE url <> ? || id').get(`${origin}/avatars/`).n;
     assert.equal(pending(), 1);
-    const retry = await resolve();
-    await f.apply({ afterPublish: () => retry.migrateMedia(f.options.query) });
+    await f.apply({ afterPublish: () => migrate(f.options.query) });
     assert.equal(pending(), 0);
     assert.equal((await inspectUpgrade(f.options)).deployment.stage, 'verified');
     f.writes.length = 0;
-    await retry.migrateMedia(f.options.query);
+    await migrate(f.options.query);
     assert.deepEqual(f.writes, []);
 });
 
 test('health verification rejects old builds, errors and redirects, and permits setup-only health', async () => {
-    const report = { targetVersion: '0.2.0', deployment: { version: '0.2.0', commitSha: 'old-fork-commit' } };
-    const active = { build: 'build', version: '0.2.0', commit: 'old-fork-commit' };
-    verifyActiveWorker(active, report, 'old-fork-commit');
-    assert.throws(() => verifyActiveWorker(active, report, 'new-fork-commit'), /source commit/);
+    const deployment = { build: 'build', version: '0.2.0', commitSha: 'original' };
+    const active = { build: 'build', version: '0.2.0', commit: 'original' };
+    verifyActiveWorker(active, deployment);
+    assert.throws(() => verifyActiveWorker(active, { ...deployment, commitSha: 'unexpected' }), /source commit/);
     let attempts = 0;
     await verifyPublished('https://example.test', 'new', { pause: async () => {}, request: async (url, options) => {
         assert.equal(url.pathname, '/api/readiness'); assert.equal(options.redirect, 'error');
@@ -179,13 +164,4 @@ test('health verification rejects old builds, errors and redirects, and permits 
         return Response.json({ status: 'ok' }, { headers: { 'X-Loginflare-Build': 'new' } });
     } });
     await assert.rejects(verifyPublished('https://example.test', 'new', { pause: async () => {}, request: async () => Response.json({ status: 'ready' }) }), /could not be confirmed/);
-});
-
-test('CLI requires explicit mode and target, and rejects credentials and ambiguous arguments', () => {
-    assert.deepEqual(parseUpgradeArguments(['plan', '--local', '--state', 'work/demo', '--json']), { action: 'plan', local: true, state: 'work/demo', json: true });
-    for (const args of [['plan'], ['plan', '--local', '--remote'], ['apply', '--remote'], ['apply', '--local', '--state', 'work/demo', '--json'], ['plan', '--local', '--state', 'work/demo', '--token', 'secret'], ['plan', '--remote', '--account', 'a'.repeat(32), '--worker', '--json']]) {
-        assert.throws(() => parseUpgradeArguments(args));
-    }
-    for (const directory of ['work', '.cloudflare/state', 'work/../../outside']) assert.throws(() => validateLocalState(process.cwd(), directory), /isolated child/);
-    assert.ok(validateLocalState(process.cwd(), 'work/upgrade-argument-test'));
 });

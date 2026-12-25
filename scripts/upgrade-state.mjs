@@ -1,4 +1,4 @@
-export const releaseTables = ['lfReleaseLock', 'lfReleaseTarget', 'lfReleaseMigration', 'lfReleaseDeployment'];
+import { boundedText } from './installer/cloudflare.mjs';
 const rows = async (query, sql, ...params) => (await query([{ sql, params }]))[0]?.results ?? [];
 
 export function pendingMigrations(migrations, ledger) {
@@ -23,7 +23,7 @@ export async function inspectUpgrade({ query, target, migrations, online, versio
         report.installation = initialized ? 'existing' : 'incomplete';
         if (!tables.has('lfReleaseMigration')) report.blockers.push('The release migration ledger is missing.');
         else ledger = await rows(query, 'SELECT name, digest FROM lfReleaseMigration ORDER BY name');
-    } else if (objects.some(({ name }) => !releaseTables.includes(name))) {
+    } else if (objects.some(({ name }) => name !== 'lfReleaseLock')) {
         report.blockers.push('This database is not empty and has no Loginflare release record.');
     }
     report.applied = ledger.length;
@@ -34,7 +34,7 @@ export async function inspectUpgrade({ query, target, migrations, online, versio
         }
     } catch (error) { report.blockers.push(error.message); }
     if (tables.has('lfReleaseDeployment')) {
-        [report.deployment] = await rows(query, 'SELECT version, commitSha, stage, updatedAt FROM lfReleaseDeployment WHERE id = 1');
+        [report.deployment] = await rows(query, 'SELECT version, commitSha, payload, build, previousId, media, stage, updatedAt FROM lfReleaseDeployment WHERE id = 1');
         report.deployment ??= null;
     }
     if (tables.has('lfReleaseLock')) {
@@ -52,10 +52,9 @@ export function requireUpgrade(report) {
     return report;
 }
 
-export function verifyActiveWorker(active, report, expectedCommit) {
-    if (!active?.build || active.version !== report.targetVersion || active.commit !== report.deployment?.commitSha
-        || report.deployment?.version !== report.targetVersion || (expectedCommit && active.commit !== expectedCommit)) {
-        throw new Error('Active Worker does not match the recorded target publication and source commit.');
+export function verifyActiveWorker(active, deployment) {
+    if (!active?.build || active.build !== deployment.build || active.version !== deployment.version || active.commit !== deployment.commitSha) {
+        throw new Error('Active Worker does not match the recorded publication and source commit.');
     }
 }
 
@@ -77,11 +76,11 @@ export async function verifyPublished(origin, buildId, { request = fetch, pause 
         try {
             const response = await request(new URL(installed ? '/api/readiness' : '/api/health', origin), { redirect: 'error', signal: AbortSignal.timeout(10_000), headers: { 'Cache-Control': 'no-cache' } });
             if (response.ok && response.headers.get('X-Loginflare-Build') === buildId) {
-                const body = await response.json();
+                const body = JSON.parse(await boundedText(response, 16_384));
                 if (body.status === (installed ? 'ready' : 'ok')) return body.status;
-            }
+            } else await response.body?.cancel();
         } catch { /* propagation and transient network errors are bounded */ }
         if (attempt < 11) await pause(2000);
     }
-    throw new Error('Worker was published, but target-build readiness could not be confirmed. Check active deployments and rerun upgrade:verify; do not assume a rollback occurred.');
+    throw new Error('Worker was published, but target-build readiness could not be confirmed. Check active deployments and run verify; do not assume a rollback occurred.');
 }
