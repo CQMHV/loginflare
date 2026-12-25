@@ -4,7 +4,7 @@
 
 在管理 Cloudflare 的电脑上下载**一个安装器**。其中包含 Worker、静态资源、数据库脚本和本机安装界面。使用原生版无需安装 Git、包管理器或 Node.js。服务和数据均在自己的 Cloudflare 账号内。
 
-**0.2.0 从全新实例开始。** 请使用新的 Worker 名称和空闲的登录域名。此前的服务和数据请单独保留。安装器不导入其他部署的数据库、密钥或账号。
+**全新安装**请使用新的 Worker 名称和空闲的登录域名。安装器不导入其他部署的数据库、密钥或账号。已有 0.2.0 实例请按[更新与恢复](upgrading.zh-CN.md)操作。
 
 ## 开始前
 
@@ -17,14 +17,14 @@
 
 在 [GitHub Releases](https://github.com/CQMHV/loginflare/releases) 选择提供下列文件的版本。文件应与操作系统、处理器架构和版本标签一致。未提供对应安装器的版本不能使用此流程。
 
-| 平台 | 以 0.2.0 为例 |
+| 平台 | 以 0.2.1 为例 |
 | --- | --- |
-| Windows x64 | `loginflare-0.2.0-windows-x64.exe` |
-| macOS Apple Silicon | `loginflare-0.2.0-macos-arm64` |
-| macOS Intel | `loginflare-0.2.0-macos-x64` |
-| Linux x64 | `loginflare-0.2.0-linux-x64` |
-| Linux ARM64 | `loginflare-0.2.0-linux-arm64` |
-| Node.js 24+ 便携版 | `loginflare-0.2.0.mjs` |
+| Windows x64 | `loginflare-0.2.1-windows-x64.exe` |
+| macOS Apple Silicon | `loginflare-0.2.1-macos-arm64` |
+| macOS Intel | `loginflare-0.2.1-macos-x64` |
+| Linux x64 | `loginflare-0.2.1-linux-x64` |
+| Linux ARM64 | `loginflare-0.2.1-linux-arm64` |
+| Node.js 24+ 便携版 | `loginflare-0.2.1.mjs` |
 
 运行前先核对 [GitHub 构建证明](https://cli.github.com/manual/gh_attestation_verify)。将 `FILE` 替换为下载的文件名，将 `COMMIT` 替换为所选发行标签指向的完整提交 ID。构建从 `main` 上的该提交启动。
 
@@ -47,7 +47,7 @@ gh attestation verify FILE --repo CQMHV/loginflare --signer-workflow CQMHV/login
 
 ## 安装
 
-1. Windows 直接打开可执行文件。macOS 或 Linux 在下载目录执行 `chmod +x FILE` 和 `./FILE`。便携版执行 `node loginflare-0.2.0.mjs`。
+1. Windows 直接打开可执行文件。macOS 或 Linux 在下载目录执行 `chmod +x FILE` 和 `./FILE`。便携版执行 `node loginflare-0.2.1.mjs`。
 2. 安装器在 `http://127.0.0.1` 的随机端口打开本机会话。保持程序运行。也可加 `--no-open` 打印链接，再用同一台电脑的浏览器打开。链接包含会话凭据，请勿分享或转发端口。会话结束后可重新启动安装器。
 3. 选择“全新安装”，填写账号 ID、Worker 名称、登录域名（不含协议和路径）、管理员邮箱和临时令牌。点击“检查安装计划”。这一步只读核对登录主机名并[预览发信 DNS](https://developers.cloudflare.com/api/email-sending/subdomains/methods/preview/)。有冲突时请先解决，再检查计划。
 4. 核对账号、域名、管理员邮箱、发信域名、待补充的 DNS 记录、版本和待执行的 SQL 文件。点击“安装 Loginflare”后才开始写入 Cloudflare。安装器创建 Worker、一个 D1 数据库、独立的密钥桶和媒体桶、Turnstile 组件，配置发信域名、DNS 记录、登录域名及定时维护。安装期间会记录资源归属和进度，便于中断后继续。两个桶默认都不公开。
@@ -58,7 +58,7 @@ gh attestation verify FILE --repo CQMHV/loginflare --signer-workflow CQMHV/login
 
 ## 终端用法
 
-用可执行文件路径或 `node loginflare-0.2.0.mjs` 替换 `loginflare`。`info` 和 `licenses` 可离线运行。请通过凭据管理器向命令环境提供 `CLOUDFLARE_API_TOKEN`，完成后移除。检查计划后，把返回的 `proof` 填入 `PLAN_PROOF`，其他选项保持一致。目标或发行包变化后请重新核对。
+用可执行文件路径或 `node loginflare-0.2.1.mjs` 替换 `loginflare`。`info` 和 `licenses` 可离线运行。请通过凭据管理器向命令环境提供 `CLOUDFLARE_API_TOKEN`，完成后移除。检查计划后，把返回的 `proof` 填入 `PLAN_PROOF`，其他选项保持一致。目标或发行包变化后请重新核对。
 
 ```sh
 loginflare info

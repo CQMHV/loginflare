@@ -4,7 +4,7 @@
 
 [English](README.md) · [部署说明](docs/deployment.zh-CN.md) · [应用接入](docs/oauth.zh-CN.md) · [架构说明](docs/architecture.md) · [规模与验证](docs/scaling.md)
 
-**下载一个文件即可安装。** 在 [GitHub Releases](https://github.com/CQMHV/loginflare/releases) 选择带有对应平台安装器的版本，也可以下载 Node.js 便携版。[安装指南](docs/deployment.zh-CN.md)说明如何验证文件、配置 Cloudflare 权限和创建首位管理员。**0.2.0 只支持全新实例。**
+**下载一个文件即可安装。** 在 [GitHub Releases](https://github.com/CQMHV/loginflare/releases) 选择带有对应平台安装器的版本，也可以下载 Node.js 便携版。[安装指南](docs/deployment.zh-CN.md)说明如何验证文件、配置 Cloudflare 权限和创建首位管理员。已安装 0.2.0 的用户可用 0.2.1 安装器[原位更新](docs/upgrading.zh-CN.md)。
 
 Loginflare 是完整可用的通用账号与身份管理平台，面向从小团队到大型公开服务的独立部署。它包含面向用户的账号中心、开发者中心、管理控制台，以及供独立 Web 和 SPA 应用接入的标准 OAuth/OIDC 登录能力，支持邮箱或用户名登录、邮箱验证、密码恢复和会话管理。系统通过一个 Cloudflare Worker 运行，使用 D1、R2、Email Service、Turnstile 和 Workers Static Assets。
 

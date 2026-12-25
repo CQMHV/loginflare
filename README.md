@@ -4,7 +4,7 @@ An open-source account and identity management system built for Cloudflare.
 
 [简体中文](README.zh-CN.md) · [Deployment](docs/deployment.md) · [Application integration](docs/oauth.md) · [Architecture](docs/architecture.md) · [Scaling](docs/scaling.md)
 
-**Install from one file.** Choose a native installer or the portable Node.js module from [GitHub Releases](https://github.com/CQMHV/loginflare/releases). Check that the release lists the installer for your platform. The [installation guide](docs/deployment.md) covers verification, Cloudflare permissions and creating the first administrator. **0.2.0 requires a new instance.**
+**Install from one file.** Choose a native installer or the portable Node.js module from [GitHub Releases](https://github.com/CQMHV/loginflare/releases). Check that the release lists the installer for your platform. The [installation guide](docs/deployment.md) covers verification, Cloudflare permissions and creating the first administrator. Already running 0.2.0? [Update your existing instance](docs/upgrading.md) with the 0.2.1 installer.
 
 Loginflare is a fully functional account and identity management platform for independent deployments, from small teams to large public-facing services. It combines a user account center, a developer center, an administrator console, and standard OAuth/OIDC sign-in for independent Web and SPA applications, with email or username sign-in, email verification, password recovery, and session management. The system runs as one Cloudflare Worker with D1, R2, Email Service, Turnstile, and Workers Static Assets.
 

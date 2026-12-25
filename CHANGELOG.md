@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.1
+
+- Ship the smallest Noto Sans SC font subsets as same-origin WOFF2 files. Chinese text on the setup and sign-in pages can use these fonts under the existing Content Security Policy.
+- Check every font URL in the packaged stylesheets against the files included in the installer.
+
+For a 0.2.0 instance, choose **Update** and enter the existing Worker name. This patch has no database migrations and keeps the current domain, storage and administrator setup. See the [update guide](https://github.com/CQMHV/loginflare/blob/v0.2.1/docs/upgrading.md).
+
+For a new installation, [verify the download and follow the installation guide](https://github.com/CQMHV/loginflare/blob/v0.2.1/docs/deployment.md).
+
 ## 0.2.0
 
 - Install Loginflare on a new Cloudflare hostname from a single download. Choose the Windows, macOS or Linux executable, or the portable Node.js module. Each contains the same Worker, assets, database schema and local installer.

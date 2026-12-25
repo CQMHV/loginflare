@@ -2,7 +2,7 @@
 
 [简体中文](upgrading.zh-CN.md) · [Installation](deployment.md)
 
-**0.2.0 starts a new installation history.** Use a new Worker name and an unused hostname. No earlier database, bucket, secret or administrator is imported. Leave other services and their backups separate. The procedure below applies to instances created by this installer, including verification of the initial release.
+**Updating from 0.2.0 to 0.2.1** uses the original Worker name and requires no database migrations. The plan should show the same login hostname, D1 database and R2 buckets. Instances created before 0.2.0 have a separate installation history. Keep those services and their backups separate.
 
 ## Review and apply
 
@@ -11,7 +11,7 @@
 3. Check the account, hostname, versions, storage and pending migrations. Stop if the plan is unexpected. Confirm to proceed. The installer takes an exclusive D1 lease, checks the target again, applies reviewed changes and publishes the embedded Worker with its assets.
 4. Wait for verification and open the returned URL. Check a sign-in and an application callback. Revoke the temporary token. Running the verified package again with unchanged settings only checks the installation.
 
-For a terminal, supply `CLOUDFLARE_API_TOKEN` through the environment. Replace `loginflare` with your executable path or `node loginflare-0.2.0.mjs`. Use the same options for both commands. Each new plan has to be reviewed if the target changes.
+For a terminal, supply `CLOUDFLARE_API_TOKEN` through the environment. Replace `loginflare` with your executable path or `node loginflare-0.2.1.mjs`. Use the same options for both commands. Each new plan has to be reviewed if the target changes.
 
 ```sh
 loginflare plan --account ACCOUNT_ID --worker WORKER_NAME

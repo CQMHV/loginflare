@@ -4,7 +4,7 @@
 
 Use **one installer** on the computer from which you manage Cloudflare. It contains the Worker, static files, database schema and a local setup screen. Native packages run without a checkout, package manager or installed Node.js. Hosting remains in your Cloudflare account.
 
-**Version 0.2.0 starts fresh.** Choose a new Worker name and an unused login hostname. Keep earlier services and data separate. The installer cannot import another deployment's database, keys or accounts.
+**For a new installation**, choose a new Worker name and an unused login hostname. The installer cannot import another deployment’s database, keys or accounts. To upgrade an instance created with 0.2.0, follow [Updates and recovery](upgrading.md).
 
 ## Before starting
 
@@ -17,14 +17,14 @@ Use **one installer** on the computer from which you manage Cloudflare. It conta
 
 Choose a [GitHub Release](https://github.com/CQMHV/loginflare/releases) with these assets. Match the file to your platform and the selected release tag. If the release has no matching installer, it cannot be used for this procedure.
 
-| Platform | Example download for 0.2.0 |
+| Platform | Example download for 0.2.1 |
 | --- | --- |
-| Windows x64 | `loginflare-0.2.0-windows-x64.exe` |
-| macOS Apple Silicon | `loginflare-0.2.0-macos-arm64` |
-| macOS Intel | `loginflare-0.2.0-macos-x64` |
-| Linux x64 | `loginflare-0.2.0-linux-x64` |
-| Linux ARM64 | `loginflare-0.2.0-linux-arm64` |
-| Node.js 24+ | `loginflare-0.2.0.mjs` |
+| Windows x64 | `loginflare-0.2.1-windows-x64.exe` |
+| macOS Apple Silicon | `loginflare-0.2.1-macos-arm64` |
+| macOS Intel | `loginflare-0.2.1-macos-x64` |
+| Linux x64 | `loginflare-0.2.1-linux-x64` |
+| Linux ARM64 | `loginflare-0.2.1-linux-arm64` |
+| Node.js 24+ | `loginflare-0.2.1.mjs` |
 
 Before running the file, verify its [GitHub build attestation](https://cli.github.com/manual/gh_attestation_verify). Replace `FILE` with the downloaded filename and `COMMIT` with the full commit ID of the selected release tag. The build runs on `main` at that commit.
 
@@ -47,7 +47,7 @@ The installer sends this credential to the Cloudflare API from your computer. Th
 
 ## Install
 
-1. On Windows, open the executable. On macOS or Linux, run `chmod +x FILE` and `./FILE` in the download directory. For the portable module, run `node loginflare-0.2.0.mjs`.
+1. On Windows, open the executable. On macOS or Linux, run `chmod +x FILE` and `./FILE` in the download directory. For the portable module, run `node loginflare-0.2.1.mjs`.
 2. The installer opens a private `http://127.0.0.1` session on a random port. Keep the process running. Use `--no-open` to print a link and open it on the same computer. The link includes a session secret. Do not share it or forward the port. Relaunch if the session ends.
 3. Select **New installation**. Enter the account ID, Worker name, login hostname (no scheme or path), administrator email and temporary token. Choose **Review plan**. This step checks the hostname and [previews the sending DNS records](https://developers.cloudflare.com/api/email-sending/subdomains/methods/preview/) without writing anything. Resolve conflicts before continuing.
 4. Check the account, domain, administrator mailbox, sending domain, missing DNS records, version and pending SQL files. Confirm **Install Loginflare** to create resources. This is the first step that writes to Cloudflare. It creates a Worker, one D1 database, separate private and media R2 buckets, a Turnstile widget, the sending domain, DNS records, the login domain and a maintenance schedule. Resource names and progress are recorded so an interrupted installation can resume. Neither bucket has public access by default.
@@ -58,7 +58,7 @@ If verification stalls, check DNS, TLS and the reported step. Use the same packa
 
 ## Terminal use
 
-Replace `loginflare` with the executable path or `node loginflare-0.2.0.mjs`. The `info` and `licenses` commands run offline. Provide `CLOUDFLARE_API_TOKEN` from a secret manager in the command environment, then remove it when done. Use the proof from the reviewed plan and identical options on apply. The proof expires when the target or package changes.
+Replace `loginflare` with the executable path or `node loginflare-0.2.1.mjs`. The `info` and `licenses` commands run offline. Provide `CLOUDFLARE_API_TOKEN` from a secret manager in the command environment, then remove it when done. Use the proof from the reviewed plan and identical options on apply. The proof expires when the target or package changes.
 
 ```sh
 loginflare info
