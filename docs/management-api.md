@@ -113,6 +113,6 @@ The exported client also implements login-application creation and replacement o
 
 ## Deployment
 
-Apply `0021_machines.sql` and `0022_machine_audit.sql` before switching to this build. They add service roles, permission projections, generation checks, the protected management resource and distinct audit actors. Existing user accounts and login clients remain separate; they are not automatically converted into machines. The main Worker needs no new binding or secret. Each automation has its own machine secret, managed separately from Loginflare's server secret.
+The installer provisions service roles, permission projections, generation checks, the protected management resource and distinct audit actors. Machines are distinct from users and login clients. The main Worker needs no new binding or secret. Each automation has its own machine secret, managed separately from Loginflare's server secret.
 
 Validate least-privilege reads/writes, ordinary-user token rejection, reserved-resource protection, generation revocation, concurrent changes, audit attribution and OpenAPI in an isolated environment. Automatic tests and example builds do not deploy services or change real accounts.

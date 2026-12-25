@@ -48,10 +48,9 @@ Each successful login fills only an empty nickname/photo. Existing values, prima
 - Restricted authentication: `/api/auth/social/start`, `/social/flow`, `/social/email`, `/social/verify-email`, `/social/finish`. Start accepts only a connection ID, locale, purpose and validated continuation/security context. Administrator testing uses `purpose: test`; callbacks use `/api/auth/callback/:id`.
 - Account capabilities and identities: `GET /api/auth/social/security`; sensitive writes use `/social/unlink`, `/social/set-password` and existing email/MFA endpoints. Callers cannot override upstream endpoints, scopes or redirects.
 - Generic upstream requests validate public HTTPS URLs, DNS addresses and same-origin GET redirects, with time/byte limits. Private, loopback, metadata and reserved destinations are refused. Connection failures do not initialize or affect local password sign-in.
-- Migration `0012_social_connections.sql` adds encrypted ten-minute, browser-bound single-use flow state, five-minute operation proofs, identity uniqueness and immutable-source guards. Existing scheduled maintenance removes expired state in bounded batches. Existing users and application issuers are unchanged.
-- Migration `0013_social_icons.sql` adds connection icon references and their R2 cleanup metadata. Apply it before running the icon-enabled build; it uses the existing D1 and R2 bindings.
+- The database stores encrypted ten-minute, browser-bound single-use flow state and five-minute operation proofs. Uniqueness and immutable-source guards protect identities. Scheduled maintenance removes expired state in bounded batches.
+- The same D1 database stores icon references and R2 cleanup metadata.
 
-- Migration `0014_social_provider_presets.sql` adds Microsoft/Discord types and immutable Microsoft tenants while preserving existing connections, icons, identities and pending state.
-- Migration `0015_social_x_telegram.sql` adds X/Telegram types while preserving existing connections, bindings, icon references and unfinished authentication state.
+- The schema covers Microsoft, Discord, X and Telegram connections. A Microsoft tenant cannot be changed once bound.
 
 Automated tests use isolated simulated upstreams and never operate real third-party accounts. Operators must supply configured client credentials for actual platform acceptance. SAML, organization SSO, WeChat/QQ-specific flows, upstream API authorization/token hosting and coordinated upstream logout are outside this release.

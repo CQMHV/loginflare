@@ -1,57 +1,70 @@
-# 部署 Loginflare
+# 安装 Loginflare
 
-[English](deployment.md)
+[English](deployment.md) · [更新与恢复](upgrading.zh-CN.md) · [运行诊断](operations.zh-CN.md)
 
-可选的 R2 图片直出配置见[公开图片交付](public-media.zh-CN.md)。
+在管理 Cloudflare 的电脑上下载**一个安装器**。其中包含 Worker、静态资源、数据库脚本和本机安装界面。使用原生版无需安装 Git、包管理器或 Node.js。服务和数据均在自己的 Cloudflare 账号内。
 
-[![部署到 Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/CQMHV/loginflare)
+**0.2.0 从全新实例开始。** 请使用新的 Worker 名称和空闲的登录域名。此前的服务和数据请单独保留。安装器不导入其他部署的数据库、密钥或账号。
 
-使用部署按钮创建仓库并连接 Workers Builds，接受自动识别的构建和部署命令。已有仓库时，在 Cloudflare 的 **Workers & Pages → 创建应用 → 导入仓库** 选择仓库，使用 `main` 和仓库根目录。将构建命令设为 `pnpm run build`，部署命令设为 `pnpm run deploy`，即可执行与部署按钮相同的构建和发布检查。可以关闭预览构建。Cloudflare 分配资源 ID，发布流程创建或绑定 D1，以及分别存放站点文件和实例密钥的两个私有 R2 桶。
+## 开始前
 
-登录域名须属于一个已接入 Cloudflare 的有效站点。账号须启用 R2；实际发信需要 Workers Paid 和 [Email Sending](https://developers.cloudflare.com/email-service/)。
+- 准备一个已激活的 Cloudflare 站点和一个登录域名，例如 `login.example.com`。该主机名应没有 A、AAAA、CNAME、NS 记录或其他 Worker 绑定。安装器会把它设为 [Worker 自定义域名](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)。
+- 在目标账号启用 R2 和 [Email Sending](https://developers.cloudflare.com/email-service/)。面向任意用户邮箱发信需要 Workers Paid。确认安装前请核对套餐限制和费用，准备一个现在就能收信的管理员邮箱。
+- 以 `example.com` 为站点时，请预留 `notify.example.com` 用于发信。安装器向 Cloudflare 查询所需的 DNS 记录，检查冲突后补齐缺失项。有冲突会停止，交由管理员处理。发件人为 `noreply@notify.example.com`。
+- 从 Cloudflare 控制台复制 32 位十六进制**账号 ID**。Worker 名称使用 2 至 42 位小写字母、数字或连字符，以字母开头，不能以连字符结尾。
 
-默认桶名由完整 Worker 名称派生。超过 R2 的 63 字符限制时，名称会包含确定的 SHA-256 摘要前缀，避免长名称同前缀的 Worker 共用桶。已有实例绑定和显式配置的桶名保持不变。
+## 核验下载文件
 
-1. 在 Cloudflare 填写三项 **Worker 机密**。如果导入已有仓库时连接页只提供构建变量，等 Worker 出现在控制台后，在其 **设置 → 变量和机密** 中填写。不要写入 Git 或构建变量。
+在 [GitHub Releases](https://github.com/CQMHV/loginflare/releases) 选择提供下列文件的版本。文件应与操作系统、处理器架构和版本标签一致。未提供对应安装器的版本不能使用此流程。
 
-   | 字段 | 示例或用途 |
-   | --- | --- |
-   | `SETUP_ORIGIN` | `auth.example.com`，将用作正式登录域名和 OIDC issuer |
-   | `SETUP_ADMIN_EMAIL` | 接收首个管理员安装链接的邮箱 |
-   | `CF_SETUP_TOKEN` | 下文所述的短期 Cloudflare **User API Token** |
-
-2. 打开 Worker 的 `workers.dev` 地址查看进度。Worker 会连接正式域名、配置 `noreply@notify.<所属域名>` 发信地址，并创建 Turnstile。遇到 DNS 冲突时，按页面显示的记录在 Cloudflare 解决冲突，安装会从该步继续。
-3. 打开正式登录域名，点击「发送安装链接」。在邮箱打开链接，选择用户名和密码，然后登录。链接只能使用一次，20 分钟后失效。首个管理员创建后才开放注册与 OAuth 授权。
-
-### 安装遇到问题时
-
-安装页会显示当前步骤、处理建议和诊断码。保留页面即可自动检查进度。修正安装配置后，程序会核对已有资源再继续。请在 Worker 的 **设置 → 变量和机密** 中核对上面的三项机密。`CF_SETUP_TOKEN` 只存入本次安装的 Cloudflare Worker 机密。
-
-| 页面提示 | 下一步 |
+| 平台 | 以 0.2.0 为例 |
 | --- | --- |
-| 安装授权被拒绝或令牌类型错误 | 核对 `CF_SETUP_TOKEN` 有效期，确认使用下文要求的 User API Token，并检查所选账号、站点和权限。 |
-| DNS 或域名归属冲突 | 核对页面指出的记录及 Worker 自定义域名归属，确认用途后再处理，不要覆盖无关服务的配置。 |
-| 等待发信域名验证或请求限流 | 保持页面打开等待自动检查；持续失败时检查 Email Sending 状态及 Worker 安装日志。 |
-| 无法确认 Cloudflare 处理结果 | 之前的写入可能已成功。保留当前实例与资源，等待程序核对；不要重复新建、删除资源或清空数据库来重试。 |
-| 实例密钥、私有存储或数据库不匹配 | 按下文恢复说明核对原有 D1、R2 和实例配置，不能通过重新生成密钥或清空数据恢复已有实例。 |
+| Windows x64 | `loginflare-0.2.0-windows-x64.exe` |
+| macOS Apple Silicon | `loginflare-0.2.0-macos-arm64` |
+| macOS Intel | `loginflare-0.2.0-macos-x64` |
+| Linux x64 | `loginflare-0.2.0-linux-x64` |
+| Linux ARM64 | `loginflare-0.2.0-linux-arm64` |
+| Node.js 24+ 便携版 | `loginflare-0.2.0.mjs` |
 
-其他错误请用页面诊断码核对 Worker 安装日志。管理员邮件发送失败时，可在修正邮件配置后重新请求安装链接；已经有效的邀请不会因此失效。
+运行前先核对 [GitHub 构建证明](https://cli.github.com/manual/gh_attestation_verify)。将 `FILE` 替换为下载的文件名，将 `COMMIT` 替换为所选发行标签指向的完整提交 ID。构建从 `main` 上的该提交启动。
 
-### 一次性授权令牌
+```sh
+gh attestation verify FILE --repo CQMHV/loginflare --signer-workflow CQMHV/loginflare/.github/workflows/release.yml --source-ref refs/heads/main --source-digest COMMIT
+```
 
-在 Cloudflare 的 **我的个人资料 → API 令牌** 中创建自定义 **User API Token**，设置短有效期，并留出 DNS 验证时间。将资源限定在选定的 Cloudflare 账号和登录域名所属站点：
+对照 `SHA256SUMS` 同名行核对文件摘要。Windows 使用 `Get-FileHash -Algorithm SHA256 FILE`，macOS 使用 `shasum -a 256 FILE`，Linux 使用 `sha256sum FILE`。仅核对摘要无法确认发行者。验证失败时请停止。原生版暂未提供 Windows 发布者证书或 Apple 公证。系统拦截原生程序时，可用 Node.js 运行已核验的便携版。
 
-- 账号权限：Workers Scripts **Edit**、Turnstile **Edit**、Email Sending **Edit**。
-- 站点权限：Zone **Read**、Workers Routes **Edit**、DNS **Edit**。
+## 创建短期令牌
 
-只在 Worker 的 `CF_SETUP_TOKEN` 机密中填写一次。资源就绪后，Loginflare 会自动删除 Worker 中的安装机密；令牌本身在 Cloudflare 按设定时间到期。后续发布使用 Workers Builds 自己的部署凭据，需有 Workers、D1 和 R2 写权限。
+创建[自定义用户 API 令牌](https://dash.cloudflare.com/profile/api-tokens)，有效期留出验证 DNS 和 TLS 的时间。资源范围仅选目标账号和登录站点。下表采用 [Cloudflare 权限名称](https://developers.cloudflare.com/fundamentals/api/reference/permissions/)。
 
-### 更新与恢复
+| 范围 | 首次安装或继续首次安装 | 更新已安装的实例 |
+| --- | --- | --- |
+| 账号 | Workers Scripts、D1、Workers R2 Storage、Turnstile、Email Sending 均为 **Edit** | Workers Scripts、D1、Workers R2 Storage 均为 **Edit** |
+| 站点 | Zone **Read**、DNS **Edit** | 无需变更 DNS |
 
-完整流程、只读预检工具、Fork 自有迁移和故障恢复见[更新与恢复 Loginflare](upgrading.zh-CN.md)。上游只维护源码与发行；下游完成安装后，对自己 `main` 的推送继续自动部署，无须逐次手工确认版本。
+安装器从本机向 Cloudflare API 发送凭据。部署后的服务使用自己的存储和发信绑定。不要把令牌填入 Worker、仓库、工单、网址或命令参数。严格限制对令牌及私有桶的访问。
 
-Workers Builds 从所连接仓库的 `main` 发布。发布脚本核对 Worker、存储绑定、迁移记录和最新分支。纯代码更新不执行迁移；已有实例只自动运行已审核并在[在线迁移清单](../migrations/online.json)登记 SHA-256 的文件。审核前要用具有代表性的数据和上一版 Worker 验证：结构变更期间和完成后，上一版都能继续服务。不兼容的结构变更另走审核过的运维流程，并预留停机窗口。
+## 安装
 
-每个迁移文件和对应记录在同一批 D1 事务中提交。失败时日志指出具体文件，当前 Worker 继续服务；此前已提交的迁移保留。修正未提交的文件后从最新的 `main` 重试。已提交的迁移文件不要再修改。需要恢复数据库时使用 [D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)。
+1. Windows 直接打开可执行文件。macOS 或 Linux 在下载目录执行 `chmod +x FILE` 和 `./FILE`。便携版执行 `node loginflare-0.2.0.mjs`。
+2. 安装器在 `http://127.0.0.1` 的随机端口打开本机会话。保持程序运行。也可加 `--no-open` 打印链接，再用同一台电脑的浏览器打开。链接包含会话凭据，请勿分享或转发端口。会话结束后可重新启动安装器。
+3. 选择“全新安装”，填写账号 ID、Worker 名称、登录域名（不含协议和路径）、管理员邮箱和临时令牌。点击“检查安装计划”。这一步只读核对登录主机名并[预览发信 DNS](https://developers.cloudflare.com/api/email-sending/subdomains/methods/preview/)。有冲突时请先解决，再检查计划。
+4. 核对账号、域名、管理员邮箱、发信域名、待补充的 DNS 记录、版本和待执行的 SQL 文件。点击“安装 Loginflare”后才开始写入 Cloudflare。安装器创建 Worker、一个 D1 数据库、独立的密钥桶和媒体桶、Turnstile 组件，配置发信域名、DNS 记录、登录域名及定时维护。安装期间会记录资源归属和进度，便于中断后继续。两个桶默认都不公开。
+5. 等待部署核验完成，点击“创建管理员”，在登录域名请求邀请。邮件只会发往之前指定的管理员邮箱。请在 20 分钟内打开一次性链接，设置用户名和密码。已有链接有效时，再次请求不会使原链接失效。若投递失败，请至少等待一分钟或按限流提示重试。管理员邮箱与实例绑定，单独修改数据库中的地址无法转发邀请。
+6. 结束本机会话并撤销临时令牌。登录后检查 `https://login.example.com/api/readiness` 是否返回 `{"status":"ready"}`。妥善记录账号 ID、Worker 名称、域名并保留已核验的安装器。安排[备份](operations.zh-CN.md)，再[接入第一个应用](oauth.zh-CN.md)。
 
-重建 Worker 时，保留原 Worker 名称及 issuer，绑定原 D1、原站点文件桶和原私有桶。私有桶保留认证密钥及实例配置，保持公开访问关闭。原密钥缺失或指纹不匹配时，Loginflare 会停止启动。Worker 回滚不会还原 D1 或 R2。这个安装流程不接管旧版网页维护流程的数据库。
+核验停滞时，检查 DNS、TLS 和所提示的步骤。使用原安装器与相同信息[继续安装](upgrading.zh-CN.md#中断后如何处理)。安装器不会自动删除部分创建的资源。尚未完成的操作请用原安装器继续。
+
+## 终端用法
+
+用可执行文件路径或 `node loginflare-0.2.0.mjs` 替换 `loginflare`。`info` 和 `licenses` 可离线运行。请通过凭据管理器向命令环境提供 `CLOUDFLARE_API_TOKEN`，完成后移除。检查计划后，把返回的 `proof` 填入 `PLAN_PROOF`，其他选项保持一致。目标或发行包变化后请重新核对。
+
+```sh
+loginflare info
+loginflare plan --account ACCOUNT_ID --worker my-login --domain login.example.com --email admin@example.com
+loginflare apply --account ACCOUNT_ID --worker my-login --domain login.example.com --email admin@example.com --confirm PLAN_PROOF
+loginflare verify --account ACCOUNT_ID --worker my-login
+```
+
+最后一条命令检查活动部署、数据库、私有材料、媒体配置、定时任务和服务状态。管理员认领前检查初始化页面并返回安装地址。认领后要求应用就绪。后续可选配[公开图片交付](public-media.zh-CN.md)。

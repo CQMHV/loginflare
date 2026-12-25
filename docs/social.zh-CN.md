@@ -48,10 +48,9 @@ Google、GitHub、Microsoft、Discord、X 和 Telegram 预设自带品牌图标�
 - `/api/auth/social/start`、`/social/flow`、`/social/email`、`/social/verify-email`、`/social/finish`：受限认证入口，只接受连接器、语言、目的及经验证的续接/安全上下文。管理员通过 `purpose: test` 测试；回调为 `/api/auth/callback/:id`。
 - `GET /api/auth/social/security` 返回实际安全能力及身份；`/social/unlink`、`/social/set-password` 与现有邮箱/MFA 接口执行敏感操作。浏览器不能覆盖上游端点、scopes 和回调地址。
 - 通用连接器仅访问公开 HTTPS，校验 DNS 与同源 GET 重定向，并限制时间和响应体大小，拒绝私网、环回、元数据和保留地址。连接器故障不初始化或影响本站密码登录。
-- 迁移 `0012_social_connections.sql` 增加加密的十分钟浏览器绑定单次状态、五分钟操作凭据、身份唯一约束和来源锁定。现有定时维护有界清理过期记录，不改变已有用户 ID 或应用 issuer。
-- 图标功能新增迁移 `0013_social_icons.sql`，保存连接器图标引用及 R2 清理元数据。运行包含图标功能的版本前须先应用该迁移，继续复用现有 D1 和 R2 绑定。
+- 数据库保存加密的十分钟浏览器绑定单次状态和五分钟操作凭据，并约束身份唯一性和来源。定时维护分批清理过期记录。
+- 同一 D1 数据库保存连接器图标引用及 R2 清理元数据。
 
-- 迁移 `0014_social_provider_presets.sql` 扩展 Microsoft/Discord 类型并锁定已绑定 Microsoft 租户，保留已有连接器、图标、身份和未完成状态。
-- 迁移 `0015_social_x_telegram.sql` 扩展 X/Telegram 类型，保留已有连接器、绑定、图标引用和未完成认证状态。
+- 数据库支持 Microsoft、Discord、X 和 Telegram 类型。Microsoft 租户绑定后无法更改。
 
 自动测试仅使用隔离模拟上游，不操作真实第三方账号；真实平台验收须运营者提供配置好的客户端凭据。本轮不包含 SAML、组织级 SSO、微信/QQ 专用流程、第三方业务 API 授权/令牌托管或联动退出。

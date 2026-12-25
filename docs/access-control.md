@@ -111,6 +111,6 @@ Audit logs retain events for 90 days and join the existing bounded scheduled cle
 
 ## Upgrade and validate
 
-Apply migrations `0019_api_access.sql` and `0020_audit_logs.sql` through the existing migration wrapper before switching to this build. Preserve the issuer, database and authentication secret. The main Worker reuses its existing bindings and scheduled cleanup.
+The installer creates the access and audit tables. During [updates](upgrading.md), preserve the issuer, database and authentication secret. The main Worker runs scheduled cleanup.
 
 Validate the intended application/resource links, least-privilege assignments, missing/wrong-audience tokens, MFA and consent continuation, refresh, role removal and live introspection, and audit access in an isolated environment. Automated tests do not authorize production traffic, real account changes or remote migration.

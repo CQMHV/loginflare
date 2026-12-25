@@ -2,7 +2,17 @@
 
 [English README](../README.md) · [简体中文说明](../README.zh-CN.md)
 
-Loginflare is a general account and identity platform for independent deployments from small teams to large public-facing services. It combines a user account center, an administrator console, and standard OAuth/OIDC integration. Operators fork the repository and configure their own instances. Business-specific applications can build on the platform in separate branches with their own branding and rules.
+Loginflare is a general account and identity platform for independent deployments from small teams to large public-facing services. It combines a user account center, an administrator console, and standard OAuth/OIDC integration. Operators install a verified package into their Cloudflare account and manage branding and access policies from the console.
+
+## Distribution and installation
+
+A release packages a production Worker, its static assets, the complete ordered SQL schema, structural checks, notices and a bilingual local installer. A single tested Node.js module supplies every native executable. The build only collects allowlisted output files. [Release preparation](../CONTRIBUTING.md) covers the tag, checksums and GitHub attestations.
+
+The [installer](deployment.md) connects directly to Cloudflare from the operator's machine. The optional browser UI runs on a random IPv4 loopback port. It requires the exact local host, origin and a session secret on every API request. A plan binds the package, requested settings, instance identity, active version and observed ledger to a confirmation digest. The installer rereads the plan before writing and checks ownership again under an exclusive D1 lease.
+
+Cloudflare creates an instance-specific Worker, D1 database and two R2 buckets. The Worker has no Cloudflare management credentials. The private bucket holds the authentication secret and Turnstile material, bound to the installation by a fingerprint in D1. The public setup route delivers a 20-minute invitation only to the original administrator mailbox. Claiming that invitation creates the verified administrator, credential account and completion marker in one transaction. Service readiness requires that marker, readable private material and the required migration digests.
+
+The [update process](upgrading.md) tracks the pending build, preceding version ID, target media setting and deployment stage separately from individual SQL checksums. After an interrupted promotion, the installer checks the version receiving all traffic before continuing. Static asset uploads, domain attachment and maintenance schedules are managed by the installer. Live checks require the expected build ID.
 
 ## Runtime boundaries
 
@@ -140,7 +150,7 @@ OAuth callback Origins and exact post-logout destinations have an indexed `oauth
 
 ## Identity and authorization
 
-`user` and `admin` share one account system. Public signup produces ordinary users. Email verification is required before sign-in. Administrator provisioning is an operator action against a specified existing verified account; it is not triggered by signup order or a public setup route.
+`user` and `admin` share one account system. Public signup produces ordinary users. Email verification is required before sign-in. The first administrator must prove access to the installation mailbox. Subsequent role changes require administrator privileges.
 
 The official Username plugin adds a unique, lowercase `username` to the existing user model, without a separate `displayUsername` field. Display names remain independent and need not be unique. The browser's sign-in field accepts an email address or username and selects the corresponding native password endpoint; both endpoints use Turnstile, persistent rate limiting, email-verification checks, and account-suspension rules. Username sign-in also preserves the provider-signed OAuth query. Usernames contain 3–30 ASCII letters, digits, underscores, or dots and match case-insensitively. The nullable field preserves existing accounts without inventing login names; those users can choose or change a username in their profile. Configuring username support does not change the account's stable user ID or OIDC subject.
 
@@ -176,13 +186,13 @@ Machine generation changes invalidate prior tokens after secret rotation, explic
 
 ## Multi-factor authentication
 
-Passkey sign-in also runs through the existing MFA completion hook. The official Passkey plugin verifies WebAuthn while Loginflare binds enrollment to the current session and reauthentication at the final D1 insert. Browser flow cookies isolate concurrent ceremonies; selected-account checks run before session registration and OAuth continuation. Migration 0026 adds credentials, session references and atomic deletion/counter guards. See [Passkeys](passkeys.md) for RP/Origin binding, cleanup, recovery and upgrade validation.
+Passkey sign-in also runs through the existing MFA completion hook. The official Passkey plugin verifies WebAuthn while Loginflare binds enrollment to the current session and reauthentication at the final D1 insert. Browser flow cookies isolate concurrent ceremonies; selected-account checks run before session registration and OAuth continuation. D1 stores credentials and session references and enforces atomic deletion and counter guards. See [Passkeys](passkeys.md) for RP/Origin binding, cleanup, recovery and upgrade validation.
 
 Better Auth's two-factor plugin owns TOTP enrollment, encrypted secrets and recovery codes, signed ten-minute login challenges, single-use challenge/code consumption, per-challenge attempt budgets and account lockouts. MFA is optional per account and protects password and third-party authentication. The plugin runs before the OAuth provider's completion hook, so signed OAuth state continues only after a successful second factor. The localized `/two-factor` page accepts authenticator codes or recovery codes; password verification endpoints also accept the provider-signed `oauth_query`. Social challenges retain the signed context on the server. A challenge marker and an atomic session-origin constraint require the original browser flow and current connection revision, including when a connection changes while MFA is pending.
 
 The security page requires the current password, or exact linked-identity reauthentication plus enabled MFA for passwordless accounts, for enrollment, recovery-code regeneration and disabling. Enrollment stays inactive until a TOTP is verified. QR codes render locally, and setup secrets/codes stay in component memory; page hiding, session rotation and account changes clear them. Users must acknowledge saving their codes before confirming enrollment. The gateway exposes only enable, disable, verify-TOTP, verify-backup-code and generate-backup-codes, with same-origin JSON and field allowlists. OTP delivery, trusted devices and backup-code viewing are not exposed.
 
-Enrollment confirmation and disabling rotate the current session and revoke other sessions plus prior OAuth grants. Password reset preserves MFA and invalidates pending MFA challenges. Verification rechecks account eligibility when creating a session, including accounts suspended after the password step. Native D1 rate limiting applies to all two-factor endpoints; account lockouts also bound failures across source addresses. Migration `0011_mfa.sql` adds the plugin schema and an index for revoking challenges by user. No new Worker bindings or secrets are required; keep `BETTER_AUTH_SECRET` stable because it encrypts the stored credentials.
+Enrollment confirmation and disabling rotate the current session and revoke other sessions plus prior OAuth grants. Password reset preserves MFA and invalidates pending MFA challenges. Verification rechecks account eligibility when creating a session, including accounts suspended after the password step. Native D1 rate limiting applies to all two-factor endpoints; account lockouts also bound failures across source addresses. An index supports revoking challenges by user. The authentication secret in the private bucket encrypts stored credentials and must remain stable.
 
 ## Mail and failure behavior
 
@@ -206,7 +216,7 @@ Local snapshots include SQLite state, R2 files and local credentials. In Cloudfl
 
 ## Business events and external audit copies
 
-Migration 0027 adds native account fact triggers, immutable `businessEvent` rows and bounded subscription fan-out in the same D1 transaction. A separately leased outbox dispatcher runs through `waitUntil` and the five-minute Cron, with finite retries, result codes and cursor-based history cleanup. Event records have no user foreign key, so final deletion remains observable. Administrator-only configuration uses encrypted one-time signing keys and version/generation guards; pending events never block authentication on receiver availability. See [the event contract and capacity boundaries](webhooks.md). The independent signed receiver and audit exporter each use their own D1 database. Audit export reuses existing scoped reads and persists deduplicated rows with its continuation cursor; it does not extend the core Management API or source retention.
+The schema includes native account fact triggers, immutable `businessEvent` rows and bounded subscription fan-out in the same D1 transaction. A separately leased outbox dispatcher runs through `waitUntil` and the five-minute Cron, with finite retries, result codes and cursor-based history cleanup. Event records have no user foreign key, so final deletion remains observable. Administrator-only configuration uses encrypted one-time signing keys and version/generation guards; pending events never block authentication on receiver availability. See [the event contract and capacity boundaries](webhooks.md). The independent signed receiver and audit exporter each use their own D1 database. Audit export reuses existing scoped reads and persists deduplicated rows with its continuation cursor; it does not extend the core Management API or source retention.
 
 ## Validation boundaries
 

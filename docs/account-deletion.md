@@ -1,6 +1,6 @@
 # Account deletion
 
-With Passkeys enabled, migration 0026 and the updated collector append cleanup for WebAuthn enrollment/permit records and credentials without reordering existing durable stages. See [Passkeys](passkeys.md).
+Account deletion also removes WebAuthn enrollment and permit records and passkey credentials. See [Passkeys](passkeys.md).
 
 [简体中文](account-deletion.zh-CN.md)
 
@@ -27,4 +27,4 @@ The native email-verification token identifies an email address. Reused addresse
 
 Avatar metadata is detached and marked for the existing R2 garbage collector, which retains retry information if object deletion fails. Cached public photos can remain visible for up to five minutes after removal. Security audit records retain their normal 90-day lifetime and do not record passwords, proof tokens, TOTP codes or application secrets. `/en-us/account-deleted` and `/zh-cn/account-deleted` are public informational receipt pages; they do not expose job or account data.
 
-Apply migration `0025_account_deletion.sql` before using this build. It appends job state, guards and indexes, preserves ordinary suspension behavior and prevents its unbounded revocation fan-out during deletion. Existing deployments retain the reviewed online-migration gate; this change does not approve or perform a remote migration or deployment.
+The initial schema includes deletion jobs, guards and indexes. Account deletion processes grants in batches. Ordinary suspensions keep their own revocation rules. Follow the [update and recovery guide](upgrading.md) before changing the installation.

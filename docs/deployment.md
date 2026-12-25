@@ -1,57 +1,70 @@
-# Deploy Loginflare
+# Install Loginflare
 
-[简体中文](deployment.zh-CN.md)
+[简体中文](deployment.zh-CN.md) · [Updates and recovery](upgrading.md) · [Operations](operations.md)
 
-For optional direct R2 image delivery, see [Public image delivery](public-media.md).
+Use **one installer** on the computer from which you manage Cloudflare. It contains the Worker, static files, database schema and a local setup screen. Native packages run without a checkout, package manager or installed Node.js. Hosting remains in your Cloudflare account.
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/CQMHV/loginflare)
+**Version 0.2.0 starts fresh.** Choose a new Worker name and an unused login hostname. Keep earlier services and data separate. The installer cannot import another deployment's database, keys or accounts.
 
-Use the button to create a repository and connect it to Workers Builds. Accept the detected build and deploy commands. For an existing repository, import it through **Workers & Pages → Create application → Import a repository**, select `main`, and keep the repository root. Set the build command to `pnpm run build` and the deploy command to `pnpm run deploy`. These commands run the same deployment build and release checks as the deployment button. Preview builds can stay disabled. Cloudflare assigns the resource IDs. The release creates or binds D1 and two private R2 buckets, one for assets and one for instance keys.
+## Before starting
 
-You need an active Cloudflare zone for your login hostname, R2 enabled, and Workers Paid with [Email Sending](https://developers.cloudflare.com/email-service/) for real delivery.
+- Choose an active Cloudflare zone and a hostname such as `login.example.com`. Leave that hostname free of A, AAAA, CNAME and NS records and other Workers. The installer will attach it as a [Worker Custom Domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/).
+- Enable R2 and [Email Sending](https://developers.cloudflare.com/email-service/) on the selected account. Use Workers Paid for delivery to arbitrary user addresses. Check current plan limits and charges before applying the plan. Use an administrator mailbox you can open now.
+- Reserve `notify.example.com` for sending when your zone is `example.com`. The installer requests the required DNS records from Cloudflare, checks for conflicts and creates missing records. A conflict requires operator review. The sender is `noreply@notify.example.com`.
+- Note the **account ID** from the Cloudflare dashboard. It has 32 hexadecimal characters. Use a Worker name of 2–42 lowercase letters, digits or internal hyphens, starting with a letter.
 
-Default bucket names derive from the full Worker name. Names that would exceed R2's 63-character limit include a deterministic SHA-256 prefix, so Workers sharing a long name prefix receive different buckets. Existing live bindings and explicitly configured bucket names are preserved.
+## Verify the download
 
-1. Enter three **Worker secrets** in Cloudflare. If the existing repository import only offers build variables, add the values under the Worker’s **Settings → Variables and Secrets** when the Worker appears. Do not add them to build variables or Git.
+Choose a [GitHub Release](https://github.com/CQMHV/loginflare/releases) with these assets. Match the file to your platform and the selected release tag. If the release has no matching installer, it cannot be used for this procedure.
 
-   | Field | Example or purpose |
-   | --- | --- |
-   | `SETUP_ORIGIN` | `auth.example.com` — the permanent login and OIDC issuer hostname |
-   | `SETUP_ADMIN_EMAIL` | The mailbox that will create the first administrator |
-   | `CF_SETUP_TOKEN` | Short-lived Cloudflare **User API Token** described below |
-
-2. Open the Worker’s `workers.dev` URL to see progress. The Worker connects the login hostname, configures `noreply@notify.<zone>`, and creates a Turnstile widget. If a DNS conflict is reported, resolve the named record in Cloudflare. Setup resumes from that step.
-3. Open the login hostname and select **Send setup link**. Open the email link, choose a username and password, and sign in. The link expires in 20 minutes and can be used once. Registration and OAuth authorization open after the administrator is created.
-
-### When setup needs attention
-
-The installation page shows the current step, recovery guidance and a diagnostic code. Keep it open to check progress automatically. After a configuration correction, setup checks existing resources before continuing. Check the three secrets above under the Worker's **Settings → Variables and Secrets**. Keep `CF_SETUP_TOKEN` in the Cloudflare Worker secrets for this installation only.
-
-| Page guidance | Next step |
+| Platform | Example download for 0.2.0 |
 | --- | --- |
-| Access denied or wrong token type | Check `CF_SETUP_TOKEN` expiry, use the User API Token described below, and verify the selected account, zone and permissions. |
-| DNS or hostname assignment conflict | Check the named record and Worker custom-domain assignment before changing them. Do not overwrite unrelated services. |
-| Sending-domain verification or rate limiting | Keep the page open for automatic progress checks. For persistent failures, check Email Sending and the Worker's installation logs. |
-| Cloudflare result could not be confirmed | A previous write may have succeeded. Keep the instance and resources while setup reconciles them; do not create replacements, delete resources or clear the database to retry. |
-| Instance keys, private storage or database do not match | Follow the recovery instructions below to check the original D1, R2 and instance configuration. Regenerating keys or clearing data does not recover an existing instance. |
+| Windows x64 | `loginflare-0.2.0-windows-x64.exe` |
+| macOS Apple Silicon | `loginflare-0.2.0-macos-arm64` |
+| macOS Intel | `loginflare-0.2.0-macos-x64` |
+| Linux x64 | `loginflare-0.2.0-linux-x64` |
+| Linux ARM64 | `loginflare-0.2.0-linux-arm64` |
+| Node.js 24+ | `loginflare-0.2.0.mjs` |
 
-For other failures, use the diagnostic code to check the Worker's installation logs. If administrator email delivery fails, correct the email configuration and request the link again; an existing valid invitation remains valid.
+Before running the file, verify its [GitHub build attestation](https://cli.github.com/manual/gh_attestation_verify). Replace `FILE` with the downloaded filename and `COMMIT` with the full commit ID of the selected release tag. The build runs on `main` at that commit.
 
-### One-time token
+```sh
+gh attestation verify FILE --repo CQMHV/loginflare --signer-workflow CQMHV/loginflare/.github/workflows/release.yml --source-ref refs/heads/main --source-digest COMMIT
+```
 
-In **My Profile → API Tokens**, create a custom **User API Token** with a short expiry that leaves time for DNS verification. Restrict it to the selected Cloudflare account and login zone:
+Compare the file's SHA-256 with its own line in `SHA256SUMS`. On Windows use `Get-FileHash -Algorithm SHA256 FILE`, on macOS `shasum -a 256 FILE`, and on Linux `sha256sum FILE`. Checksums alone do not authenticate the publisher. If verification fails, stop. These packages have no Windows publisher certificate or Apple notarization. If the operating system blocks an executable, use the verified portable module with Node.js.
 
-- Account: Workers Scripts **Edit**, Turnstile **Edit**, Email Sending **Edit**.
-- Zone: Zone **Read**, Workers Routes **Edit**, DNS **Edit**.
+## Create a short-lived token
 
-Use the token once in the Worker’s `CF_SETUP_TOKEN` secret. When the resources are ready, Loginflare removes the installation secrets from the Worker. The token itself expires in Cloudflare. Workers Builds uses a separate deployment credential with Workers, D1, and R2 write access.
+Create a [custom user API token](https://dash.cloudflare.com/profile/api-tokens) with time for DNS and TLS verification. Restrict resources to the selected account and login zone. Use the [Cloudflare permission names](https://developers.cloudflare.com/fundamentals/api/reference/permissions/) below.
 
-### Updates and recovery
+| Scope | Install or resume initial setup | Update an installed instance |
+| --- | --- | --- |
+| Account | Workers Scripts, D1, Workers R2 Storage, Turnstile and Email Sending **Edit** | Workers Scripts, D1 and Workers R2 Storage **Edit** |
+| Zone | Zone **Read**, DNS **Edit** | No DNS changes |
 
-See [Updating and recovering Loginflare](upgrading.md) for the complete flow, read-only tools, Fork migrations and recovery. Upstream maintains source and releases only. After setup, pushes to downstream `main` continue to deploy automatically without a separate version confirmation.
+The installer sends this credential to the Cloudflare API from your computer. The service receives its own storage and mail bindings. Never add the API token to a Worker, repository, issue, URL or command argument. Treat the token and access to the private bucket as sensitive.
 
-Workers Builds publishes from the connected repository’s `main`. The deploy script checks the target Worker, storage bindings, migration history, and current branch before promotion. A code-only release applies no migrations. Pending migrations on an existing instance need a reviewed SHA-256 entry in [the online migration list](../migrations/online.json). Test with representative data and verify that the previously deployed Worker can continue to serve throughout the change. Incompatible changes need a separately reviewed operations procedure and a planned service window.
+## Install
 
-Each file is applied in a D1 batch with its history entry. A failure names the file and leaves the current Worker serving. Previously committed files remain applied. Fix the pending file and retry from the latest `main`; do not edit already-applied files. [D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) covers database recovery when needed.
+1. On Windows, open the executable. On macOS or Linux, run `chmod +x FILE` and `./FILE` in the download directory. For the portable module, run `node loginflare-0.2.0.mjs`.
+2. The installer opens a private `http://127.0.0.1` session on a random port. Keep the process running. Use `--no-open` to print a link and open it on the same computer. The link includes a session secret. Do not share it or forward the port. Relaunch if the session ends.
+3. Select **New installation**. Enter the account ID, Worker name, login hostname (no scheme or path), administrator email and temporary token. Choose **Review plan**. This step checks the hostname and [previews the sending DNS records](https://developers.cloudflare.com/api/email-sending/subdomains/methods/preview/) without writing anything. Resolve conflicts before continuing.
+4. Check the account, domain, administrator mailbox, sending domain, missing DNS records, version and pending SQL files. Confirm **Install Loginflare** to create resources. This is the first step that writes to Cloudflare. It creates a Worker, one D1 database, separate private and media R2 buckets, a Turnstile widget, the sending domain, DNS records, the login domain and a maintenance schedule. Resource names and progress are recorded so an interrupted installation can resume. Neither bucket has public access by default.
+5. Wait for the deployment check. Open **Create administrator** and request the invitation on the login domain. Only the chosen mailbox receives it. Open the single-use link within 20 minutes to choose a username and password. A new request while the link is valid preserves the original link. If delivery fails, wait at least one minute or follow the retry notice before requesting another link. The mailbox is bound to the installation. Editing the database cannot redirect an invitation.
+6. End the local session and revoke the temporary token. Sign in and check that `https://login.example.com/api/readiness` returns `{"status":"ready"}`. Keep a secure record of the account ID, Worker name, hostname and verified package. Set up [backups](operations.md) and [connect your first application](oauth.md#connect-your-first-application).
 
-To replace a Worker, bind the original D1, asset bucket, and private bucket, keeping the same Worker name and issuer. The private bucket contains authentication keys and instance configuration; leave public access disabled. Loginflare stops if the original material is missing or its fingerprint differs. Worker rollback does not roll back D1 or R2. This installation path does not adopt databases from the older browser maintenance flow.
+If verification stalls, check DNS, TLS and the reported step. Use the same package and original fields to [resume](upgrading.md#if-an-operation-stops). The installer does not delete partial resources. A new package cannot complete an interrupted operation.
+
+## Terminal use
+
+Replace `loginflare` with the executable path or `node loginflare-0.2.0.mjs`. The `info` and `licenses` commands run offline. Provide `CLOUDFLARE_API_TOKEN` from a secret manager in the command environment, then remove it when done. Use the proof from the reviewed plan and identical options on apply. The proof expires when the target or package changes.
+
+```sh
+loginflare info
+loginflare plan --account ACCOUNT_ID --worker my-login --domain login.example.com --email admin@example.com
+loginflare apply --account ACCOUNT_ID --worker my-login --domain login.example.com --email admin@example.com --confirm PLAN_PROOF
+loginflare verify --account ACCOUNT_ID --worker my-login
+```
+
+The final command checks the active deployment, database, private material, media, schedule and service. Before the administrator claims the invitation, it checks setup availability and returns the setup URL. After the claim, it requires application readiness. To change media delivery later, follow [Public image delivery](public-media.md).

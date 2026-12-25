@@ -77,7 +77,7 @@ Each invocation checks the 16 expiry queues and their stored positions in one st
 
 Media still needs a separate read for R2 deletion. Grant policy uses its own removal and deferral checks. Empty grant checks consume no write batch. When a queue has another page and budget remains, the Worker [yields for 1 ms](https://developers.cloudflare.com/workers/runtime-apis/scheduler/) to give foreground requests a turn. Time spent waiting counts toward the same deadline.
 
-The budget is 20 batches or 20 seconds per invocation, with up to four batches reserved for pending account deletions when needed. The five-minute expiry buffer still applies. Each run starts with a limit of 2,500 expired rate-limit keys per page. If account deletion and queue checks together take at least 30 ms, the first page is limited to 1,000. If any existing pause between pages takes at least 30 ms to resume, subsequent rate-limit pages also use the smaller limit. The limit can only decrease within a run. Each new run measures these delays again. They are rough signals of contention. Session and OAuth token pages process up to 1,000 candidates each. Other expiry pages, including R2 cleanup and grant policy, process at most 500. References can keep candidates alive, so these limits describe work attempted. Migration `0028_security_proof_session.sql` indexes the cascading session reference on `securityProof`.
+The budget is 20 batches or 20 seconds per invocation, with up to four batches reserved for pending account deletions when needed. The five-minute expiry buffer still applies. Each run starts with a limit of 2,500 expired rate-limit keys per page. If account deletion and queue checks together take at least 30 ms, the first page is limited to 1,000. If any existing pause between pages takes at least 30 ms to resume, subsequent rate-limit pages also use the smaller limit. The limit can only decrease within a run. Each new run measures these delays again. They are rough signals of contention. Session and OAuth token pages process up to 1,000 candidates each. Other expiry pages, including R2 cleanup and grant policy, process at most 500. References can keep candidates alive, so these limits describe work attempted. The initial schema indexes the cascading session reference on `securityProof`.
 
 After credential maintenance and webhook delivery, [webhook history cleanup](webhooks.md) runs separately. Account changes create business events even when there are no subscriptions. The collector checks up to 40 pages of 500 expired events within a five-second budget. Small transactions limit contention with foreground reads. While more work remains, the collector yields after the first page and every other page thereafter. It also yields after any page where references prevented all deletions. Every event still referenced by a delivery is preserved. The time limits are checked before starting more work. An in-flight transaction can finish after its deadline.
 
@@ -93,11 +93,11 @@ Run a read-only local check for pending migrations and foreign-key violations:
 pnpm db:check
 ```
 
-Remote releases check the database’s migration history before publishing. Only tested online migrations run automatically on existing instances; incompatible changes need their own operations procedure. See [deployment](deployment.md).
+The installer checks migration history and the running release before publishing. Existing instances accept only online changes with reviewed digests. See [deployment](deployment.md).
 
 Stop the development server and any scheduled writers before running `pnpm db:backup`, optionally followed by an output directory. By default a fresh timestamped backup is written under `work/backups/`. A missing optional store is allowed. If an enumerated file disappears, the command fails. Discard the incomplete output and retry in a fresh directory after stopping all writers. The manifest includes local D1 snapshots, local R2 objects (both media and private keys), existing `.dev.vars`, managed local credentials, and SHA-256 checksums. Verify a newly created snapshot with `node scripts/verify-snapshot.mjs <snapshot-directory>` before copying it into an isolated restore directory. Verification checks paths, checksums, SQLite integrity and foreign keys; it does not prove cross-storage consistency if writers were active. Earlier snapshots without checksums must be checked using their original recovery procedure. Treat the entire backup as private authentication material. Recover the matching database, origin, and authentication secret together; encrypted signing keys depend on that secret.
 
-Stop development before restoring `d1/` files to `.cloudflare/state/v3/d1` and restoring other manifest files to their original paths. Run restore verification in an isolated directory. A local backup is not a remote D1 recovery point. For a remote update, use the reviewed environment's D1 recovery facilities and verify its target before restoring.
+Stop development before restoring `d1/` files to `.cloudflare/development/v3/d1` and restoring other manifest files to their original paths. Run restore verification in an isolated directory. A local backup is not a remote D1 recovery point. For a remote update, use the reviewed environment's D1 recovery facilities and verify its target before restoring.
 
 ## Local scale harness
 
@@ -123,9 +123,11 @@ All automated database and email work remains local. Browser flows use a separat
 
 ## Recorded local validation
 
+These measurements describe the builds and database layouts on their recorded dates. The installer distribution has a separate initial schema. The figures below are historical data.
+
 ### Million-account stability and backlog, 2026-12-24 UTC
 
-The baseline is the revised build from December 23. Both builds include migration 0028. Each ran the nine-operation mix for 300 seconds per concurrency level on a fresh local million-account fixture. The revised build ran first. The baseline completed 56,143 requests and the revised build completed 58,326. Both passed response checks and snapshot recovery. Each deep page still used four SQL statements.
+The baseline is the revised build from December 23. Both builds included the session-reference index. Each ran the nine-operation mix for 300 seconds per concurrency level on a fresh local million-account fixture. The revised build ran first. The baseline completed 56,143 requests and the revised build completed 58,326. Both passed response checks and snapshot recovery. Each deep page still used four SQL statements.
 
 | Clients | Mixed requests/s before → after | Deep-page p50 (ms) | Deep-page p95 (ms) | Deep-page p99 (ms) |
 | ---: | ---: | ---: | ---: | ---: |
@@ -141,7 +143,7 @@ In another 32-run test, 386,071 events became eligible with no delivery referenc
 
 ### Million-account follow-up, 2026-12-23 UTC
 
-Two local builds with migration 0028 used independently seeded databases on the same Ryzen 5 5600 host with Node.js 24.22.1 and Miniflare 5.20261023.0-beta. Each ran the nine-operation mix for 30 seconds at each of 1, 10 and 50 concurrent clients. The earlier build completed 4,562 requests and the revised build completed 4,819. Both had zero errors and passed snapshot restoration, including passkey authentication. Both directions of the user list used the composite index. A deep page still required four SQL statements.
+Two local builds with the session-reference index used independently seeded databases on the same Ryzen 5 5600 host with Node.js 24.22.1 and Miniflare 5.20261023.0-beta. Each ran the nine-operation mix for 30 seconds at each of 1, 10 and 50 concurrent clients. The earlier build completed 4,562 requests and the revised build completed 4,819. Both had zero errors and passed snapshot restoration, including passkey authentication. Both directions of the user list used the composite index. A deep page still required four SQL statements.
 
 | Concurrent clients | Mixed requests/s before → after | Deep-page p50 (ms) | Deep-page p95 (ms) |
 | ---: | ---: | ---: | ---: |
@@ -179,7 +181,7 @@ Read the full report for hardware, runtime versions, fixture composition, latenc
 
 维护任务合并检查 16 个队列和游标，有积压的队列按轮次各处理一页。更新游标时，页内偏移量为当前批量减一，最多跳过 2,499 个限流键或其他队列的 999 条记录，与积压深度无关。每次最多 20 批或 20 秒，保留 5 分钟安全缓冲。会话和 OAuth 令牌每批最多检查 1,000 条，其他过期队列中，限流键单独确定批量，其余每批最多 500 条。队列还有下一页且预算充足时，Worker 会等待 1 毫秒，让前台请求有机会执行。等待计入 20 秒预算。仍被引用的记录继续保留。
 
-每轮按最多 2,500 个过期限流键起步。账号删除处理和队列检查合计耗时达到 30 毫秒时，首批就降至最多 1,000 个。清理任务在批次间主动让出执行时间后，如果等了至少 30 毫秒才恢复，后续限流键也降至每批最多 1,000 个。单轮内批量只减不增，下一轮重新判断。这两种耗时只能粗略反映负载。升级前请核对 [0028 索引迁移](upgrading.zh-CN.md#迁移与自有修改)。
+每轮按最多 2,500 个过期限流键起步。账号删除处理和队列检查合计耗时达到 30 毫秒时，首批就降至最多 1,000 个。清理任务在批次间主动让出执行时间后，如果等了至少 30 毫秒才恢复，后续限流键也降至每批最多 1,000 个。单轮内批量只减不增，下一轮重新判断。这两种耗时只能粗略反映负载。初始数据库已包含 `securityProof` 会话索引。
 
 即使没有订阅，账号变更也会产生业务事件。每次 Cron 在凭据维护和投递后单独[清理历史记录](webhooks.zh-CN.md)。过期业务事件每页最多检查 500 条，每次最多 40 页，达到 5 秒后不再启动下一页。若还有下一页且预算充足，清理器在奇数页后主动等待。整页事件都有投递记录引用时也会等待。已经提交给 D1 的批次可能在预算到期后才完成。前台和后台共享 D1，评估延迟时也应覆盖清理积压期间的请求。
 
@@ -191,7 +193,7 @@ Read the full report for hardware, runtime versions, fixture composition, latenc
 
 常规 CI 在构建后执行 `pnpm test:scale --sizes=10,10000 --duration=3`，沿用混合操作、三个并发档位、维护和恢复检查，不设置依赖机器性能的延迟或吞吐阈值。报告分别记录凭据和事件清理的耗时、SQL 条数与 D1 调用次数。仅事件清理测试将截止时间向前推进 8 天，前后计数不计入耗时。负载请求无效或失败时会保存报告并让命令失败退出。百万任务仍独立手动运行。
 
-2026 年 12 月 24 日（UTC）以 23 日改进版为起点，两版均已应用 0028。各自重新生成百万账号，每个并发档连续运行 300 秒。两版分别完成 56,143 和 58,326 次混合请求，均无错误，恢复检查通过。10 并发深页 p95 从 257 降至 239 毫秒，50 并发从 1,037 降至 955 毫秒。
+2026 年 12 月 24 日（UTC）以 23 日改进版为起点，两版均已包含会话引用索引。各自重新生成百万账号，每个并发档连续运行 300 秒。两版分别完成 56,143 和 58,326 次混合请求，均无错误，恢复检查通过。10 并发深页 p95 从 257 降至 239 毫秒，50 并发从 1,037 降至 955 毫秒。
 
 仅翻深页时，每档交替对照 16 组，每版每组 30 秒，共 136,246 次请求，零错误。合并后 p95 在 10 并发时从 184 升至 186 毫秒，50 并发时从 809 升至 883 毫秒。50 并发虽有 14 组变快，但改进版的 274 次超一秒请求集中在另两组。另在 50 并发下交换先后顺序，每版连续跑两段各 300 秒，共 85,649 次请求，零错误。合并后 p95 从 831 降到 758 毫秒，吞吐从每秒 68.87 次升到 73.66 次。两版各有一个 30 秒窗口的 p95 超过一秒，尾延迟仍有波动。
 
@@ -199,6 +201,6 @@ Read the full report for hardware, runtime versions, fixture composition, latenc
 
 切换负载的另一组试验中，10 并发清理限流键时，深页 p95 从 222 升至 270 毫秒。50 并发下，按实际五分钟间隔调用两次完整计划任务，合计清理量从 57,000 增至 81,500 条，D1 调用从 100 增至 132 次，任务执行期间的深页 p95 从 1,044 升至 1,093 毫秒。评估时应同时记录每轮新增到期量、实际删除量和前台延迟。本机结果不能直接推算线上容量。
 
-2026 年 12 月 23 日（UTC）的百万账号复测中，两版均已应用 0028。相同并发档和时长下，九种操作合计完成的请求从 4,562 增至 4,819，均无错误。10 并发时深页 p95 从 247 毫秒升至 291 毫秒，高并发收益不稳定。单独清空 25 万条过期凭据仍需 13 轮，D1 调用从 526 降至 276。无投递引用的 1,900,001 条过期事件从 19,001 轮降至 96 轮。估算积压时请比较每轮新增到期量和实际删除量，避免用候选上限代替实际处理量。
+2026 年 12 月 23 日（UTC）的百万账号复测中，两版均已包含会话引用索引。相同并发档和时长下，九种操作合计完成的请求从 4,562 增至 4,819，均无错误。10 并发时深页 p95 从 247 毫秒升至 291 毫秒，高并发收益不稳定。单独清空 25 万条过期凭据仍需 13 轮，D1 调用从 526 降至 276。无投递引用的 1,900,001 条过期事件从 19,001 轮降至 96 轮。估算积压时请比较每轮新增到期量和实际删除量，避免用候选上限代替实际处理量。
 
 2026 年 10 月 29 日的[本地报告](benchmarks/local-scale.md)覆盖三个规模，共 14,399 次混合请求，零错误。三个规模的备份恢复后认证、刷新令牌轮换及数据一致性检查均通过。当时百万用户夹具的初始 SQLite 文件约 1,209 MiB，包含关联数据和索引。该结果不能用来推算线上 SLA 或实际账单。

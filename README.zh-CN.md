@@ -4,11 +4,11 @@
 
 [English](README.md) · [部署说明](docs/deployment.zh-CN.md) · [应用接入](docs/oauth.zh-CN.md) · [架构说明](docs/architecture.md) · [规模与验证](docs/scaling.md)
 
-先按[部署说明](docs/deployment.zh-CN.md)建立实例，再接入 [Hono/Workers Web 应用](examples/server-web/README.zh-CN.md)或 [React SPA](docs/oauth.zh-CN.md)。生产环境需要有效 Cloudflare zone、Workers Paid、R2、事务邮件 Email Service 和 Turnstile，实际服务用量及业务应用资源决定运行成本。上线前阅读[运行与恢复](docs/operations.zh-CN.md)、[容量边界](docs/scaling.md)与[安全报告方式](SECURITY.md)。本版本不提供组织、SAML 和原生/设备客户端，完整边界见下文。
+**下载一个文件即可安装。** 在 [GitHub Releases](https://github.com/CQMHV/loginflare/releases) 选择带有对应平台安装器的版本，也可以下载 Node.js 便携版。[安装指南](docs/deployment.zh-CN.md)说明如何验证文件、配置 Cloudflare 权限和创建首位管理员。**0.2.0 只支持全新实例。**
 
 Loginflare 是完整可用的通用账号与身份管理平台，面向从小团队到大型公开服务的独立部署。它包含面向用户的账号中心、开发者中心、管理控制台，以及供独立 Web 和 SPA 应用接入的标准 OAuth/OIDC 登录能力，支持邮箱或用户名登录、邮箱验证、密码恢复和会话管理。系统通过一个 Cloudflare Worker 运行，使用 D1、R2、Email Service、Turnstile 和 Workers Static Assets。
 
-可通过 Cloudflare 独立安装 Loginflare。管理后台仅限管理员访问。Web/SPA 示例用于验证完整的应用接入流程。面向具体业务的应用可在独立分支中开发，加入各自的品牌和业务规则。
+需要已激活的 Cloudflare 站点、Workers Paid、R2、Email Sending 和 Turnstile。上线前请查看[成本与恢复](docs/operations.zh-CN.md)、[容量边界](docs/scaling.md)和[安全问题报告流程](SECURITY.md)。服务就绪后可接入 [Hono/Workers Web 应用](examples/server-web/README.zh-CN.md)或 [React SPA](docs/oauth.zh-CN.md)。
 
 产品默认语言为 **`en-US`**，可手动选择 **`zh-CN`**。页面网址使用小写语言段：`/en-us/`、`/zh-cn/`。
 
@@ -82,7 +82,7 @@ pnpm install --frozen-lockfile
 pnpm setup:local
 ```
 
-`setup:local` 会生成被忽略的 `.dev.vars`，包含随机认证密钥和官方 Turnstile 开发测试密钥；已有文件不会覆盖。`.dev.vars.local.example` 用于说明本地变量，其中的占位认证密钥会被拒绝；根 `.dev.vars.example` 仅声明首次远程安装凭据。然后初始化本地数据库并启动应用：
+`setup:local` 会生成被忽略的 `.dev.vars`，包含随机认证密钥和官方 Turnstile 开发测试密钥；已有文件不会覆盖。`.dev.vars.local.example` 用于说明本地变量，其中的占位认证密钥会被拒绝。然后初始化本地数据库并启动应用：
 
 ```powershell
 pnpm db:migrate
@@ -94,7 +94,7 @@ pnpm dev
 
 `pnpm dev` 会在每个 API GET 请求的正常处理时间之外，额外增加 3,000 毫秒延迟，便于在本地观察加载状态。在被忽略的 `.env.local` 文件或 shell 环境中设置 `LOGINFLARE_API_DELAY_MS` 后重启开发服务，即可调整延迟（0–30,000 毫秒，`0` 关闭）。`/api/health`、页面和静态资源，以及非 GET 请求不受影响。该中间件仅存在于 Vite 开发服务器；生产与 staging 构建、隔离的浏览器和容量自动化测试均不加人工延迟。
 
-开发与本地数据库命令通过 `wrangler.local.jsonc` 共用 `.cloudflare/state`。远程发布由 Cloudflare Workers Builds 单独管理。
+开发与本地数据库命令通过 `wrangler.local.jsonc` 共用 `.cloudflare/development`。本地凭据和数据请保存在开发机上。
 
 运行 [`pnpm db:backup`](docs/scaling.md#schema-and-recovery-gate) 前，请停止本地写入。如果备份过程中已列出的数据库或媒体对象消失，命令会报错。请勿使用这次不完整的备份，确认写入停止后再用新目录重试。
 
@@ -118,7 +118,7 @@ pnpm admin:promote -- --email admin@example.com --local
 
 ## 验证
 
-`pnpm check` 执行类型检查、Worker 集成测试、运维命令测试、生产构建、React SPA 构建，以及 Web、Webhook 接收端、审计转存三个 Worker 的本地 dry-run 打包；浏览器流程另用 `pnpm test:e2e` 验证。[CI 工作流](.github/workflows/ci.yml) 会在 PR 和推送到 `main` 时执行这两组检查，以及使用 10、10,000 个生成用户和三秒负载窗口的隔离规模检查。测试使用本地 D1、模拟邮件和 Turnstile 测试密钥，浏览器报告保留七天。百万用户基准仍单独手动运行。
+`pnpm check` 执行类型检查、Worker 集成测试、运维命令测试、应用构建、React SPA 构建，以及 Web、Webhook 接收端、审计转存三个 Worker 的本地 dry-run 打包；浏览器流程另用 `pnpm test:e2e` 验证。[CI 工作流](.github/workflows/ci.yml) 会在 PR 和推送到 `main` 时执行这两组检查，以及使用 10、10,000 个生成用户和三秒负载窗口的隔离规模检查。测试使用本地 D1、模拟邮件和 Turnstile 测试密钥，浏览器报告保留七天。CI 也会打包生产安装器并在本地 D1 和 R2 上验证。百万用户基准仍单独手动运行。
 
 ```powershell
 pnpm typecheck
@@ -127,6 +127,8 @@ pnpm test:ops
 pnpm test:e2e
 pnpm test:scale
 pnpm build
+pnpm release:pack
+pnpm test:distribution
 ```
 
 浏览器测试会先构建应用，再于 `http://localhost:5174` 启动独立 Miniflare，数据和捕获邮件放在 `work/e2e/<run-id>`。测试夹具模拟 Turnstile，拒绝外部浏览器/API 请求并关闭 API 自动重定向；Worker 仅允许向自身发起本地 JWKS 请求。测试不复用日常开发数据库或服务。Windows 默认使用已安装的 Chrome，可用 `PLAYWRIGHT_CHANNEL` 指定其他浏览器渠道；其他平台默认使用 Playwright Chromium。安装依赖和浏览器仍需要正常下载。
@@ -179,15 +181,11 @@ pnpm exec playwright install chromium
 
 ## 部署
 
-点击 **部署到 Cloudflare**，或在 Cloudflare 导入已有的组织仓库。填写正式登录域名、首个管理员邮箱和一次性 Cloudflare 令牌。等资源就绪后打开正式域名，通过邮件链接创建管理员。
+1. [核验并运行安装器](docs/deployment.zh-CN.md)。Windows x64 可直接打开 `.exe`。macOS 和 Linux 请按处理器架构下载。便携版 `.mjs` 需要 Node.js 24 或更高版本。
+2. 在本机浏览器中输入账号 ID、新 Worker 名称、空闲的登录域名、首位管理员邮箱和短期令牌。核对计划后再确认创建资源。Cloudflare 资源使用可能产生费用。
+3. 打开登录域名，发送邀请并从管理员邮箱完成初始化。撤销临时令牌。
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/CQMHV/loginflare)
-
-资源 ID 由 Cloudflare 分配。后续推送到 `main` 会自动发布，有待执行的已审核在线迁移时才更新数据库结构。详见[部署说明](docs/deployment.zh-CN.md)。
-
-Cloudflare Email Sending 当前为 Beta，向任意用户发送事务邮件需要 Workers Paid。生产需要已验证发信域名和正式 Turnstile 配置。安全配置缺失时应用明确报错，不会跳过邮箱验证或防机器人校验。
-
-本地安装、测试和构建不涉及远程资源创建、真实邮件发送或部署。执行这些操作时，应先确认目标环境并取得相应授权。
+[后续更新](docs/upgrading.zh-CN.md)也通过安装器完成。下载并核验新版本，选择“更新或验证”，核对待执行的变更。管理页提供稳定版下载入口。[本地开发和构建](#本地开发)无需生产凭据。
 
 ## 许可证
 

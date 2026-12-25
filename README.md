@@ -4,11 +4,11 @@ An open-source account and identity management system built for Cloudflare.
 
 [简体中文](README.zh-CN.md) · [Deployment](docs/deployment.md) · [Application integration](docs/oauth.md) · [Architecture](docs/architecture.md) · [Scaling](docs/scaling.md)
 
-Start with [deployment](docs/deployment.md), then connect a [Hono/Workers Web app](examples/server-web/README.md) or [React SPA](docs/oauth.md#standard-client-examples). Production needs an active Cloudflare zone, Workers Paid, R2, transactional Email Service and Turnstile. These services' usage and the connected applications' resources determine operating cost. Review [operations and recovery](docs/operations.md), [capacity boundaries](docs/scaling.md) and [security reporting](SECURITY.md) before rollout. Organizations, SAML and native/device clients are outside this release; see the feature boundary below.
+**Install from one file.** Choose a native installer or the portable Node.js module from [GitHub Releases](https://github.com/CQMHV/loginflare/releases). Check that the release lists the installer for your platform. The [installation guide](docs/deployment.md) covers verification, Cloudflare permissions and creating the first administrator. **0.2.0 requires a new instance.**
 
 Loginflare is a fully functional account and identity management platform for independent deployments, from small teams to large public-facing services. It combines a user account center, a developer center, an administrator console, and standard OAuth/OIDC sign-in for independent Web and SPA applications, with email or username sign-in, email verification, password recovery, and session management. The system runs as one Cloudflare Worker with D1, R2, Email Service, Turnstile, and Workers Static Assets.
 
-Deploy an independent instance of Loginflare through Cloudflare. The management console requires administrator access. The Web/SPA examples exercise the complete integration flows. Business-specific applications can build on this project in separate branches with their own branding and rules.
+Install on an active Cloudflare zone with Workers Paid, R2, Email Sending and Turnstile. Review [operating costs and recovery](docs/operations.md), [capacity](docs/scaling.md) and [security reporting](SECURITY.md). Connect a [Hono/Workers Web app](examples/server-web/README.md) or [React SPA](docs/oauth.md#standard-client-examples) once the service is ready.
 
 The default language is **`en-US`**. Users can select **`zh-CN`**. Page URLs use lowercase language segments: `/en-us/` and `/zh-cn/`.
 
@@ -82,7 +82,7 @@ pnpm install --frozen-lockfile
 pnpm setup:local
 ```
 
-`setup:local` creates the ignored `.dev.vars` file with a random authentication secret and the official Turnstile development test secret. It leaves an existing file unchanged. `.dev.vars.local.example` documents local variables; its placeholder authentication secret is deliberately rejected. The root `.dev.vars.example` declares only the first remote-install credential. Initialize the local database and start the app:
+`setup:local` creates the ignored `.dev.vars` file with a random authentication secret and the official Turnstile development test secret. It leaves an existing file unchanged. `.dev.vars.local.example` documents local variables; its placeholder authentication secret is deliberately rejected. Initialize the local database and start the app:
 
 ```powershell
 pnpm db:migrate
@@ -94,7 +94,7 @@ Open `http://localhost:5173` (the configured authentication origin). The root en
 
 `pnpm dev` adds 3,000 ms to each API GET request, in addition to its normal processing time, to make loading states visible while testing locally. Set `LOGINFLARE_API_DELAY_MS` in the ignored `.env.local` file or the shell environment to adjust it (0–30,000 ms; `0` disables it), then restart the development server. `/api/health`, page/assets, and non-GET requests are unaffected. This middleware exists only in the Vite development server; production/staging builds and the isolated automated browser/scale suites have no artificial delay.
 
-Development and local database commands share `.cloudflare/state`, using `wrangler.local.jsonc`. Cloudflare Workers Builds manages remote releases separately.
+Development and local database commands share `.cloudflare/development` and `wrangler.local.jsonc`. Keep the local credentials and state on your machine.
 
 Stop local writers before running [`pnpm db:backup`](docs/scaling.md#schema-and-recovery-gate). If a listed database or media object disappears during the backup, the command fails. Discard the incomplete output and retry in a fresh directory once writes have stopped.
 
@@ -118,7 +118,7 @@ Database migrations prepare native dates as ISO UTC text, populate indexed callb
 
 ## Validation
 
-`pnpm check` runs type checking, Worker integration tests, operator-command tests, the production build, the React SPA build and local dry-run bundles of the Web, webhook-receiver and audit-export Workers. Run `pnpm test:e2e` as well to exercise the browser flows. The [CI workflow](.github/workflows/ci.yml) runs both on pull requests and pushes to `main`, plus isolated scale checks with 10 and 10,000 generated users and three-second workload windows. Tests use local D1, simulated email, and Turnstile test keys; browser reports are retained for seven days. The million-user benchmark remains a separate manual run.
+`pnpm check` runs type checking, Worker integration tests, operator-command tests, the application build, the React SPA build and local dry-run bundles of the Web, webhook-receiver and audit-export Workers. Run `pnpm test:e2e` as well to exercise the browser flows. The [CI workflow](.github/workflows/ci.yml) runs both on pull requests and pushes to `main`, plus isolated scale checks with 10 and 10,000 generated users and three-second workload windows. Tests use local D1, simulated email, and Turnstile test keys; browser reports are retained for seven days. CI also packages the production installer and tests it against local D1 and R2. The million-user benchmark remains a separate manual run.
 
 ```powershell
 pnpm typecheck
@@ -127,6 +127,8 @@ pnpm test:ops
 pnpm test:e2e
 pnpm test:scale
 pnpm build
+pnpm release:pack
+pnpm test:distribution
 ```
 
 Integration and browser tests use local data, simulated email, and Turnstile test responses. They must not be pointed at a remote account or database. The local scale harness exercises large generated datasets without creating paid Cloudflare resources or sending real email; see [Scaling](docs/scaling.md) for its scope and result format. Install Chromium when setting up Playwright on a new machine:
@@ -179,15 +181,11 @@ The root entry chooses the saved browser preference, then the signed-in account'
 
 ## Deployment
 
-Use **Deploy to Cloudflare** or import your existing organization repository in Cloudflare. Enter the login hostname, first administrator’s email, and a short-lived Cloudflare token. Open the login domain after setup and create the administrator through the emailed link.
+1. [Verify and run the installer](docs/deployment.md). On Windows x64, open the `.exe`. On macOS and Linux, choose your processor architecture. The portable `.mjs` runs with Node.js 24 or later.
+2. In the local browser, enter the account ID, a new Worker name, an unused hostname, the first administrator's email and a short-lived token. Review the plan, then confirm resource creation. Cloudflare usage may incur charges.
+3. Open the login domain, send the invitation and finish setup from the administrator mailbox. Revoke the token.
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/CQMHV/loginflare)
-
-Cloudflare assigns the resource IDs. Subsequent pushes to `main` publish automatically and apply reviewed online migrations when needed. See the [deployment guide](docs/deployment.md).
-
-Cloudflare Email Sending is currently Beta and arbitrary-recipient transactional delivery requires Workers Paid. A verified sending domain and real Turnstile configuration are required for production. Missing security configuration is an error; Loginflare does not silently skip email verification or bot protection.
-
-Local installation, tests, and builds do not authorize remote resource creation, real email delivery, or deployment. Perform those operations deliberately against a verified target environment.
+[Updates](docs/upgrading.md) use the same installer interface. Download a verified package, choose **Update or verify** and review the changes. The administration console links to stable releases. [Local installation and builds](#local-development) use no production credentials.
 
 ## License
 
